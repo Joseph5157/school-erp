@@ -7,6 +7,7 @@ instead of silently weakening it. Debug and test runs are unchanged.
 Every key and address here is a made-up test value.
 """
 
+import json
 import os
 import subprocess
 import sys
@@ -14,11 +15,13 @@ from pathlib import Path
 
 from django.conf import settings
 from django.core.exceptions import ImproperlyConfigured
+from django.db import connection
 from django.test import SimpleTestCase
 
 from config.deployment_safety import (
     check_secret_key,
     parse_flag,
+    parse_seconds,
     parse_trusted_proxies,
     resolve_https,
 )
@@ -81,6 +84,26 @@ class FlagParsingTests(SimpleTestCase):
                 with self.assertRaises(ImproperlyConfigured) as caught:
                     parse_flag("DJANGO_HTTPS", raw)
                 self.assertIn("DJANGO_HTTPS", str(caught.exception))
+
+
+class SecondsParsingTests(SimpleTestCase):
+    def test_unset_and_blank_use_the_default(self):
+        self.assertEqual(parse_seconds("DB_STATEMENT_TIMEOUT", None, 20), 20)
+        self.assertEqual(parse_seconds("DB_STATEMENT_TIMEOUT", "", 20), 20)
+        self.assertEqual(parse_seconds("DB_STATEMENT_TIMEOUT", "   ", 20), 20)
+
+    def test_whole_numbers_are_accepted_and_zero_means_no_limit(self):
+        self.assertEqual(parse_seconds("X", "0", 20), 0)
+        self.assertEqual(parse_seconds("X", " 7 ", 20), 7)
+        self.assertEqual(parse_seconds("X", "30", 20), 30)
+
+    def test_bad_values_stop_startup_naming_the_variable_without_echoing_it(self):
+        for raw in ("-1", "1.5", "abc"):
+            with self.subTest(raw):
+                with self.assertRaises(ImproperlyConfigured) as caught:
+                    parse_seconds("DB_STATEMENT_TIMEOUT", raw, 20)
+                self.assertIn("DB_STATEMENT_TIMEOUT", str(caught.exception))
+                self.assertNotIn(raw, str(caught.exception))
 
 
 class HttpsResolutionTests(SimpleTestCase):
@@ -318,3 +341,55 @@ class SettingsImportTests(SimpleTestCase):
         self.assertEqual(values, [False, True], result.stderr)
         values, result = self.read_settings(("HTTPS",), DJANGO_DEBUG="True", DJANGO_HTTPS="")
         self.assertEqual(values, [False], result.stderr)
+
+    # --- database timeouts ---
+
+    def db_options(self, **env):
+        """The default database's OPTIONS (None if absent), or None plus the failed result."""
+        code = (
+            "import sys, json; sys.argv = ['manage.py', 'runserver']; import config.settings as s; "
+            "print(json.dumps(s.DATABASES['default'].get('OPTIONS', 'absent')))"
+        )
+        result = self.run_python(code, DJANGO_DEBUG="True", **env)
+        if result.returncode != 0:
+            return None, result
+        return json.loads(result.stdout.strip().splitlines()[-1]), result
+
+    def test_postgres_gets_default_connect_and_statement_timeouts(self):
+        db, result = self.db_options(DB_NAME="x")
+        self.assertEqual(
+            db,
+            {"connect_timeout": 5, "options": "-c statement_timeout=20000"},
+            result.stderr,
+        )
+
+    def test_zero_turns_both_timeouts_off(self):
+        db, result = self.db_options(DB_NAME="x", DB_CONNECT_TIMEOUT="0", DB_STATEMENT_TIMEOUT="0")
+        self.assertEqual(
+            db,
+            {"connect_timeout": 0, "options": "-c statement_timeout=0"},
+            result.stderr,
+        )
+
+    def test_a_bad_timeout_value_does_not_start(self):
+        db, result = self.db_options(DB_NAME="x", DB_STATEMENT_TIMEOUT="abc")
+        self.assertIsNone(db)
+        self.assertIn("DB_STATEMENT_TIMEOUT", result.stderr)
+        db, result = self.db_options(DB_NAME="x", DB_CONNECT_TIMEOUT="-1")
+        self.assertIsNone(db)
+        self.assertIn("DB_CONNECT_TIMEOUT", result.stderr)
+
+    def test_sqlite_fallback_has_no_options(self):
+        db, result = self.db_options()
+        self.assertEqual(db, "absent", result.stderr)
+
+
+class LiveStatementTimeoutTests(SimpleTestCase):
+    databases = {"default"}
+
+    def test_the_connection_carries_the_statement_timeout(self):
+        if connection.vendor != "postgresql":
+            self.skipTest("needs PostgreSQL")
+        with connection.cursor() as cursor:
+            cursor.execute("SHOW statement_timeout")
+            self.assertEqual(cursor.fetchone()[0], "20s")

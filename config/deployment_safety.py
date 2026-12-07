@@ -61,6 +61,22 @@ def parse_flag(name, raw, default=False):
     )
 
 
+def parse_seconds(name, raw, default):
+    """Read a whole number of seconds from an environment variable; 0 means no limit.
+
+    Used by DB_CONNECT_TIMEOUT and DB_STATEMENT_TIMEOUT. A blank or unset value uses the
+    default. Anything that is not plain digits (negative, decimal, words) stops startup,
+    naming the variable and never echoing the value, so a typo cannot silently mean "no
+    limit" or "limit of nothing".
+    """
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip()
+    if value.isascii() and value.isdigit():
+        return int(value)
+    raise ImproperlyConfigured(f"{name} must be a whole number of seconds (0 means no limit).")
+
+
 def parse_start_time(name, raw):
     """An optional switch-on moment: an ISO 8601 date-time with a time zone, or unset.
 
