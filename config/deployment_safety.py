@@ -13,6 +13,9 @@ from django.core.exceptions import ImproperlyConfigured
 INSECURE_KEY_PREFIX = "django-insecure-"
 _TRUE = {"true", "1", "yes", "on"}
 _FALSE = {"false", "0", "no", "off"}
+# PostgreSQL stores statement_timeout in milliseconds as a 32-bit integer; a larger value is
+# rejected and every connection would fail.
+MAX_SECONDS = 2147483
 
 
 def check_secret_key(key, *, debug, testing):
@@ -58,6 +61,25 @@ def parse_flag(name, raw, default=False):
         return False
     raise ImproperlyConfigured(
         f"{name} must be True or False (also accepted: true, false, 1, 0, yes, no, on, off)."
+    )
+
+
+def parse_seconds(name, raw, default):
+    """Read a whole number of seconds from an environment variable; 0 means no limit.
+
+    Used by DB_CONNECT_TIMEOUT and DB_STATEMENT_TIMEOUT. A blank or unset value uses the
+    default. Anything that is not plain digits (negative, decimal, words) or is above
+    2147483 (PostgreSQL's limit once converted to milliseconds) stops startup,
+    naming the variable and never echoing the value, so a typo cannot silently mean "no
+    limit" or "limit of nothing".
+    """
+    if raw is None or not raw.strip():
+        return default
+    value = raw.strip()
+    if value.isascii() and value.isdigit() and len(value) <= 7 and int(value) <= MAX_SECONDS:
+        return int(value)
+    raise ImproperlyConfigured(
+        f"{name} must be a whole number of seconds from 0 to {MAX_SECONDS} (0 means no limit)."
     )
 
 

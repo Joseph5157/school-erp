@@ -10,6 +10,7 @@ from config.deployment_safety import (
     check_secret_key,
     mail_backend_for,
     parse_flag,
+    parse_seconds,
     parse_start_time,
     parse_trusted_proxies,
     resolve_https,
@@ -95,6 +96,12 @@ WSGI_APPLICATION = "config.wsgi.application"
 # database.
 
 if os.environ.get("DB_NAME"):
+    # Fail fast: a stuck connection or query should error out well before gunicorn's 30 s
+    # worker kill. A long one-off command can run with DB_STATEMENT_TIMEOUT=0 (no limit).
+    DB_CONNECT_TIMEOUT = parse_seconds("DB_CONNECT_TIMEOUT", os.environ.get("DB_CONNECT_TIMEOUT"), 5)
+    DB_STATEMENT_TIMEOUT = parse_seconds(
+        "DB_STATEMENT_TIMEOUT", os.environ.get("DB_STATEMENT_TIMEOUT"), 20
+    )
     DATABASES = {
         "default": {
             "ENGINE": "django.db.backends.postgresql",
@@ -103,6 +110,10 @@ if os.environ.get("DB_NAME"):
             "PASSWORD": os.environ.get("DB_PASSWORD", ""),
             "HOST": os.environ.get("DB_HOST", "localhost"),
             "PORT": os.environ.get("DB_PORT", "5432"),
+            "OPTIONS": {
+                "connect_timeout": DB_CONNECT_TIMEOUT,
+                "options": f"-c statement_timeout={DB_STATEMENT_TIMEOUT * 1000}",
+            },
         }
     }
 else:

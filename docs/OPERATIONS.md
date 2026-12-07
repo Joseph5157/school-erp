@@ -424,6 +424,8 @@ service's variables, so it must receive the same ones.
 | `DJANGO_HSTS_PRELOAD` | Optional | Default and valid value `False`. Set `True` only once the site is ready for the browser preload list. |
 | `DJANGO_DEBUG` | Never in production | `True` is for local development only. It is also what lets a development machine start without a secret key. |
 | `TELEGRAM_ERROR_BOT_TOKEN`, `TELEGRAM_ERROR_CHAT_ID` | Optional, web service only | Both set: Telegram crash alerts on (see "Telegram crash alerts"). Both unset: off. Only one set: the application **refuses to start**, naming the missing one. |
+| `DB_CONNECT_TIMEOUT` | Optional | Seconds to wait when connecting to PostgreSQL. Default `5`; `0` means no limit. libpq treats values below 2 as 2, and the limit applies per resolved address (a host with both IPv4 and IPv6 can wait twice as long). A value that is not a whole number stops startup. |
+| `DB_STATEMENT_TIMEOUT` | Optional | Seconds before PostgreSQL cancels a single query, so it fails before gunicorn's 30 second worker kill. Default `20`; `0` means no limit; the maximum is `2147483`. A value that is not a whole number stops startup. A long one-off command (a big import or backfill) can be run with `DB_STATEMENT_TIMEOUT=0`. The deploy `migrate` step and the cron service run under the same limit (cron references the web service's variables), so a migration with a single very long statement needs `DB_STATEMENT_TIMEOUT=0` set for that deploy. Remove the `0` again after the heavy deploy: the variable is shared by the web service and cron, so a forgotten `0` turns the limit off everywhere. |
 
 On/off variables (`DJANGO_HTTPS`, `DJANGO_HSTS_PRELOAD`, `EMAIL_USE_TLS`) accept
 `True`/`False` in any capitalisation, and also `1`/`0`, `yes`/`no`, `on`/`off`.
