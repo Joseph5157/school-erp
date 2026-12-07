@@ -72,7 +72,7 @@ def parse_seconds(name, raw, default):
     if raw is None or not raw.strip():
         return default
     value = raw.strip()
-    if value.isascii() and value.isdigit():
+    if value.isascii() and value.isdigit() and len(value) <= 9:
         return int(value)
     raise ImproperlyConfigured(f"{name} must be a whole number of seconds (0 means no limit).")
 
