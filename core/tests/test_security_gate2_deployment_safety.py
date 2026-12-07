@@ -96,9 +96,10 @@ class SecondsParsingTests(SimpleTestCase):
         self.assertEqual(parse_seconds("X", "0", 20), 0)
         self.assertEqual(parse_seconds("X", " 7 ", 20), 7)
         self.assertEqual(parse_seconds("X", "30", 20), 30)
+        self.assertEqual(parse_seconds("X", "2147483", 20), 2147483)
 
     def test_bad_values_stop_startup_naming_the_variable_without_echoing_it(self):
-        for raw in ("-1", "1.5", "abc", "9" * 5000):
+        for raw in ("-1", "1.5", "abc", "2147484", "9" * 5000):
             with self.subTest(raw[:10]):
                 with self.assertRaises(ImproperlyConfigured) as caught:
                     parse_seconds("DB_STATEMENT_TIMEOUT", raw, 20)
@@ -392,5 +393,7 @@ class LiveStatementTimeoutTests(SimpleTestCase):
         if connection.vendor != "postgresql" or seconds is None:
             self.skipTest("needs PostgreSQL configured with DB_NAME")
         with connection.cursor() as cursor:
-            cursor.execute("SHOW statement_timeout")
-            self.assertEqual(cursor.fetchone()[0], f"{seconds}s" if seconds else "0")
+            cursor.execute(
+                "SELECT setting::int FROM pg_settings WHERE name = 'statement_timeout'"
+            )
+            self.assertEqual(cursor.fetchone()[0], seconds * 1000)
