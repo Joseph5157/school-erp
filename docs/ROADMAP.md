@@ -71,6 +71,9 @@ correction and money-integrity risk, and the financial model (in particular
 how recorded payments and receipts are corrected) is not yet frozen. No fee
 code may be written until its Gate 0 decisions are frozen.
 
+Gate 0 is in review: [ADR 0030](adr/0030-fees-financial-rules.md) (Proposed),
+[threat model](FEES_THREAT_MODEL.md) and [gate plan](PHASE_3_FEES_PLAN.md).
+
 ### Phase 4 Assessments
 - subjects, Academic-Year-aware subject offerings and academic terms
 - minimal teacher-to-subject/section assignment for result entry
