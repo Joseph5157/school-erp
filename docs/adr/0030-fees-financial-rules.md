@@ -1,7 +1,7 @@
 # ADR 0030: Fees financial rules (Phase 3, FIN-G0)
 
 Status: **Proposed**, 2026-12-10. Not accepted. No fee code, migration or route may be written
-until the product owner accepts this ADR and the threat model, and the open decisions OD-F1 to
+until the product owner accepts this ADR and the threat model, and the open decisions OD-F2 to
 OD-F4 are settled.
 
 ## Context
@@ -31,9 +31,11 @@ Chosen by the product owner on 2026-12-10. They take effect when this ADR is acc
 | F8 | A wrong payment is reversed and entered again. Payments are never edited or deleted. |
 | F9 | For a mid-year joiner the office picks which instalments apply. |
 | F10 | When a student leaves, dues stay on record. The office cancels what should not be charged, with a reason. |
-| F11 | Two roles. An accountant views, collects and prints receipts. A fees admin does everything, including setup, concessions and reversals. Teachers have no fee access. |
+| F11 | Two roles. An accountant (cashier) views, collects, prints receipts and reverses as limited by F14. A fees admin does everything, including setup, concessions, cancellations and any reversal. Teachers have no fee access. |
 | F12 | Guardians see dues, payments and receipts, read-only, for Students they have an access grant for. |
 | F13 | Fee code lives in a separate `fees` Django app in the same deployment and database. It reads Student records and never changes them. It can be switched off per installation. |
+| F14 | An accountant may reverse only a payment they recorded, on the same calendar day (Asia/Kolkata). A fees admin may reverse any payment, alone. A reason is required, and whoever reverses re-enters their password. |
+| F15 | Every reversal appears in a reversal report, and the daily collection report shows reversals beside collections. The principal reads them through their own login, with view-only report access if they are not a fees admin. |
 
 ## Rules carried from issue #274
 
@@ -49,22 +51,24 @@ Chosen by the product owner on 2026-12-10. They take effect when this ADR is acc
 
 ## Open decisions
 
-F11 does not yet meet issue #274, which asks for independent approval of waivers and material
-corrections. These need the product owner's answer before acceptance.
+OD-F1 (who may reverse) was settled on 2026-12-10 as F14 and F15. This departs from issue #274,
+which asks for independent approval of waivers and material corrections: here concessions,
+cancellations and reversals need one person, and the reports are the check after the fact.
+
+These need the product owner's answer before acceptance.
 
 | ID | Question | Recommendation | Other options |
 | --- | --- | --- | --- |
-| OD-F1 | Who approves reversals and cancellations? F11 lets one admin act alone. | A second fees admin approves reversals and cancellations. Both re-enter their password. | One admin alone with an exceptions report; second approval for concessions too |
 | OD-F2 | Refunds, including a leaver's advance | Not recorded in version 1. The advance stays visible on the account. | Admin-only refund record with second approval |
 | OD-F3 | Daily cash closing | A daily collection report by method and staff member in version 1; formal closing in FIN-G3. | Formal closing from the first release |
 | OD-F4 | Unpaid dues and advances at year end | Dues stay in their own year and show on the same account. Advances carry forward. Nothing is copied. | Post carried-forward dues into the new year |
 
-MFA does not exist in the application today. OD-F1's password re-entry is the proposed step-up;
+MFA does not exist in the application today. F14's password re-entry is the step-up;
 adding MFA would need its own decision.
 
 ## Consequences
 
 - Corrections cost an extra receipt, and the office cannot tidy history.
-- OD-F1 as recommended needs two admin accounts in every school that uses fees.
+- Reversal misuse is detected only if the principal reads the reports.
 - The guardian page waits for reconciliation checks (FIN-G3 before FIN-G4).
 - Real schools' fee ledgers and receipts have not been studied yet. Findings may amend this ADR.

@@ -20,9 +20,9 @@ access.
 | --- | --- | --- | --- |
 | T1 | A guardian reads another family's dues or receipt | Server-side access-grant check on every fee page and download | Other student, revoked grant, expired review: refused |
 | T2 | A teacher or other staff reaches fee data | Fee permissions only; route inventory | Each role against each route |
-| T3 | An accountant gives a concession, cancels or reverses | Permission checked in the domain code, not only the view | Direct POST by an accountant is refused |
+| T3 | An accountant gives a concession, cancels, or reverses beyond F14 | Permission, ownership and date checked in the domain code, not only the view | Direct POST for a concession, another person's receipt or an earlier day is refused |
 | T4 | Staff takes cash and records nothing | Numbered receipts, guardian view, daily collection report | Report matches posted payments |
-| T5 | Staff records cash, then reverses it and keeps the money | Second approval (OD-F1), reason, reversal visible to the guardian | Self-approval refused |
+| T5 | Staff records cash, then reverses it and keeps the money | F14 limits, reason, reversal and daily collection reports read by the principal (F15), reversal visible to the guardian | Every reversal appears in both reports |
 | T6 | History is edited or deleted | Append-only records, database triggers, no Django admin registration | Update and delete fail at the database |
 | T7 | Double click, resubmit or retry posts twice | Idempotency key with a database unique constraint | Same submission twice gives one receipt |
 | T8 | Two staff collect the same due at once | Row lock on the Student's fee account | Concurrent test on PostgreSQL |
@@ -45,7 +45,9 @@ The existing one-time form token guards against accidents only and does not sati
 
 - Someone with database or deployment access can bypass triggers. No independent tamper-evident
   copy exists before FIN-G3.
-- Two colluding admins can defeat second approval.
+- An accountant can still take cash and reverse their own receipt the same day. A fees admin can
+  reverse any receipt alone. Both are found only if someone reads the reports.
+- There is no second-person approval, unlike issue #274.
 - There is no MFA.
 - Cash that is never receipted is detectable only if the family checks or asks for a receipt.
 
