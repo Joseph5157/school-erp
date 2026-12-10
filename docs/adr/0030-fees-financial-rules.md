@@ -1,7 +1,7 @@
 # ADR 0030: Fees financial rules (Phase 3, FIN-G0)
 
 Status: **Proposed**, 2026-12-10. Not accepted. No fee code, migration or route may be written
-until the product owner accepts this ADR and the threat model, and the open decisions OD-F2 to
+until the product owner accepts this ADR and the threat model, and the open decisions OD-F3 and
 OD-F4 are settled.
 
 ## Context
@@ -36,6 +36,7 @@ Chosen by the product owner on 2026-12-10. They take effect when this ADR is acc
 | F13 | Fee code lives in a separate `fees` Django app in the same deployment and database. It reads Student records and never changes them. It can be switched off per installation. |
 | F14 | An accountant may reverse only a payment they recorded, on the same calendar day (Asia/Kolkata). A fees admin may reverse any payment, alone. A reason is required, and whoever reverses re-enters their password. |
 | F15 | Every reversal appears in a reversal report, and the daily collection report shows reversals beside collections. The principal reads them through their own login, with view-only report access if they are not a fees admin. |
+| F16 | The application records no refunds. If a school returns money, it does so outside the application, and the advance stays visible on the account. |
 
 ## Rules carried from issue #274
 
@@ -59,7 +60,6 @@ These need the product owner's answer before acceptance.
 
 | ID | Question | Recommendation | Other options |
 | --- | --- | --- | --- |
-| OD-F2 | Refunds, including a leaver's advance | Not recorded in version 1. The advance stays visible on the account. | Admin-only refund record with second approval |
 | OD-F3 | Daily cash closing | A daily collection report by method and staff member in version 1; formal closing in FIN-G3. | Formal closing from the first release |
 | OD-F4 | Unpaid dues and advances at year end | Dues stay in their own year and show on the same account. Advances carry forward. Nothing is copied. | Post carried-forward dues into the new year |
 
@@ -71,4 +71,5 @@ adding MFA would need its own decision.
 - Corrections cost an extra receipt, and the office cannot tidy history.
 - Reversal misuse is detected only if the principal reads the reports.
 - The guardian page waits for reconciliation checks (FIN-G3 before FIN-G4).
+- An account can show an advance that the school has already returned.
 - Real schools' fee ledgers and receipts have not been studied yet. Findings may amend this ADR.
