@@ -1,0 +1,19 @@
+{% extends "base.html" %}
+{% block title %}{% if creating %}Add fee head{% else %}Edit fee head{% endif %}{% endblock %}
+{% block content %}
+{% if creating %}
+{% include "partials/_page_header.html" with eyebrow="Fees" title="Add fee head" only %}
+{% else %}
+{% include "partials/_page_header.html" with eyebrow="Fees" title="Edit fee head" purpose="The name can change only while no active or retired structure uses this head." only %}
+{% endif %}
+<form method="post" class="erp-form">
+    {% csrf_token %}
+    {% include "partials/_form_required_legend.html" %}
+    {% include "partials/_form_error_summary.html" with form=form only %}
+    {% include "partials/_form_fields.html" with form=form only %}
+    <div class="erp-form-actions">
+        <button type="submit" class="btn btn-primary" data-erp-once>Save fee head</button>
+        <a class="btn btn-link" href="{% url 'fees:head-list' %}">Cancel</a>
+    </div>
+</form>
+{% endblock %}

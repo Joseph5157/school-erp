@@ -16,6 +16,12 @@ Baseline: `main` at `e1a3f29`.
 | FIN-G5 | Reminders (separate decision) | Not planned |
 | FIN-G6 | Online payment (separate decision) and supervised pilot | Not planned |
 
+## Rules for later PRs
+
+- A due belongs to its structure's Academic Year, never to the year its due date falls in.
+- Before the cashier role (FIN-G2), fees need their own menu area, so that a cashier does not
+  have to be a School Administrator and receive Student and Guardian data.
+
 ## First implementation PR: heads and structures
 
 In scope:
@@ -27,6 +33,9 @@ In scope:
 - `FeeStructureLine`: head, instalment name, due date, amount above zero.
 - An ACTIVE structure and its lines cannot be edited. To change fees, retire it and activate a new
   one. Dues already generated keep their amounts.
+- A fee head's name is fixed once an ACTIVE or RETIRED structure uses it.
+- A due date may fall outside the Academic Year.
+- All charges of an instalment share one due date (owner, 2026-12-10).
 - Office pages to manage heads and structures, for fees admins only.
 
 Out of scope: dues, payments, receipts, concessions, guardian pages, reminders, online payment.

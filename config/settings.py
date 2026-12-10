@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     "django.contrib.staticfiles",
     "accounts",
     "core",
+    "fees",
 ]
 
 MIDDLEWARE = [
@@ -141,6 +142,9 @@ LOGOUT_REDIRECT_URL = "login"
 USAGE_MEASUREMENT_ENABLED = parse_flag(
     "USAGE_MEASUREMENT_ENABLED", os.environ.get("USAGE_MEASUREMENT_ENABLED"), default=False
 )
+
+# Fees (ADR 0030). Off by default: every fee page is "not found" and the menu is hidden.
+FEES_ENABLED = parse_flag("FEES_ENABLED", os.environ.get("FEES_ENABLED"), default=False)
 
 # G-06 reset spec §5.3: temporary passwords expire from this moment (unset = off). Switch it on
 # only after the office has worked through the never-signed-in list (spec §5.6).

@@ -46,5 +46,6 @@ urlpatterns = [
     # Usage beacon (ADR 0027): signed-in only, checked inside the view (401, never a redirect).
     path(USAGE_BEACON_PATH.lstrip("/"), usage_views.beacon, name="usage-beacon"),
     path("guardian/", include("core.portal_urls")),
+    path("fees/", include("fees.urls")),
     path("", include("core.urls")),
 ]

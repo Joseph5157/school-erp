@@ -409,6 +409,19 @@ native-app build.
 It warns if rows older than the retention cutoff exist, which means the cron purge step is missing
 or failing. There is no page, permission or Django admin entry for these counts.
 
+## Fees (ADR 0030)
+
+Fees are **off by default**. Only fee heads and fee structures exist; nothing is charged to or
+collected from any student.
+
+- Switch on: set `FEES_ENABLED=True` on the web service and redeploy.
+- Access: add each person to the **Fees Administrators** group (Django admin, by a superuser).
+  They also need to be School Administrators to see the office menu.
+- Switch off: set `FEES_ENABLED=False` and redeploy. The data stays.
+- Roll back the code: the previous release ignores the `fees_*` tables, so they can stay. To drop
+  them, run `python manage.py migrate fees zero` with the new release **before** rolling back;
+  this deletes all fee heads and structures, so take a backup first.
+
 ## Production settings
 
 Set these on the Railway web service. The cron service references the web
