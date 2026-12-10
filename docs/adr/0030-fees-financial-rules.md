@@ -1,8 +1,8 @@
 # ADR 0030: Fees financial rules (Phase 3, FIN-G0)
 
 Status: **Proposed**, 2026-12-10. Not accepted. No fee code, migration or route may be written
-until the product owner accepts this ADR and the threat model, and the open decisions OD-F3 and
-OD-F4 are settled.
+until the product owner accepts this ADR and the threat model, and the open decision OD-F4
+is settled.
 
 ## Context
 
@@ -37,6 +37,7 @@ Chosen by the product owner on 2026-12-10. They take effect when this ADR is acc
 | F14 | An accountant may reverse only a payment they recorded, on the same calendar day (Asia/Kolkata). A fees admin may reverse any payment, alone. A reason is required, and whoever reverses re-enters their password. |
 | F15 | Every reversal appears in a reversal report, and the daily collection report shows reversals beside collections. The principal reads them through their own login, with view-only report access if they are not a fees admin. |
 | F16 | The application records no refunds. If a school returns money, it does so outside the application, and the advance stays visible on the account. |
+| F17 | Version 1 has a daily collection report with totals by payment method and cashier, and reversals beside them. Staff count cash and compare by hand. A formal closing in the application is left to FIN-G3. |
 
 ## Rules carried from issue #274
 
@@ -56,11 +57,10 @@ OD-F1 (who may reverse) was settled on 2026-12-10 as F14 and F15. This departs f
 which asks for independent approval of waivers and material corrections: here concessions,
 cancellations and reversals need one person, and the reports are the check after the fact.
 
-These need the product owner's answer before acceptance.
+This needs the product owner's answer before acceptance.
 
 | ID | Question | Recommendation | Other options |
 | --- | --- | --- | --- |
-| OD-F3 | Daily cash closing | A daily collection report by method and staff member in version 1; formal closing in FIN-G3. | Formal closing from the first release |
 | OD-F4 | Unpaid dues and advances at year end | Dues stay in their own year and show on the same account. Advances carry forward. Nothing is copied. | Post carried-forward dues into the new year |
 
 MFA does not exist in the application today. F14's password re-entry is the step-up;
