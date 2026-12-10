@@ -1,7 +1,8 @@
 # ADR 0030: Fees financial rules (Phase 3, FIN-G0)
 
-Status: **Proposed**, 2026-12-10. Not accepted. No fee code, migration or route may be written
-until the product owner accepts this ADR and the threat model.
+Status: **Accepted**, 2026-12-10. The product owner accepted this ADR, the threat model and its
+residual risks. No independent review had been done at that date. Code is authorized one gate at a
+time; acceptance covers the first implementation PR in the gate plan.
 
 ## Context
 
@@ -16,7 +17,7 @@ until the product owner accepts this ADR and the threat model.
 
 ## Decisions
 
-Chosen by the product owner on 2026-12-10. They take effect when this ADR is accepted.
+Chosen by the product owner on 2026-12-10. In effect since acceptance.
 
 | No. | Rule |
 | --- | --- |

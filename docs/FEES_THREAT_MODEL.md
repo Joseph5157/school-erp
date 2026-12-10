@@ -1,6 +1,6 @@
 # Fees threat model (FIN-G0)
 
-Status: **Proposed**, 2026-12-10, with [ADR 0030](adr/0030-fees-financial-rules.md). Based on issue
+Status: **Accepted**, 2026-12-10, with [ADR 0030](adr/0030-fees-financial-rules.md). Based on issue
 #274. No fee code exists, so every control below is a requirement, not something verified.
 
 ## What is protected
@@ -41,7 +41,7 @@ The existing one-time form token guards against accidents only and does not sati
 3. Correct with reversal and replacement records. Never edit rows directly.
 4. If the database is damaged, restore a backup, then re-enter payments from receipts issued since.
 
-## Residual risks the product owner is asked to accept
+## Residual risks accepted by the product owner (2026-12-10)
 
 - Someone with database or deployment access can bypass triggers. No independent tamper-evident
   copy exists before FIN-G3.
