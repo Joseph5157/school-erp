@@ -52,3 +52,4 @@ ADRs should not replace approved product requirements or domain documentation. T
 - [0027 Privacy-safe usage measurement](0027-privacy-safe-usage-measurement.md): daily aggregate counters with no person, record or value; off by default, written school approval, 180-day purge, operator-only report.
 - [0028 Behavioural tests for JavaScript](0028-javascript-behaviour-testing.md): test-only Python Playwright browser fixture tests for `static/js/erp.js`; no Node/npm toolchain, nothing on Railway; path-aware `js` CI job.
 - [0029 Guardian account recovery](0029-guardian-account-recovery.md): **Accepted** (2026-11-23). Guardian password recovery: an improved office reset plus a "can't sign in" request page, with channel self-service deferred. Approves the design only; each implementation needs its own Critical-tier spec.
+- [0030 Fees financial rules](0030-fees-financial-rules.md): **Accepted** (2026-12-10). Phase 3 Gate 0; code is authorized one gate at a time.
