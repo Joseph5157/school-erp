@@ -2,12 +2,14 @@
 #
 # A structure starts as a draft. It may move to active, and an active one may only move to
 # retired with nothing else changed. Charges are added, changed or removed on drafts only. A fee
-# head's name is fixed once an active or retired structure uses it.
+# head's name is fixed once an active or retired structure uses it. The charges of one instalment
+# share one due date.
 
 from django.db import migrations
 
 STRUCTURE = "Only a draft fee structure can be changed."
 LINE = "Charges can be changed only on a draft fee structure."
+DATE = "All charges in an instalment share one due date."
 HEAD = "A fee head used by an active or retired structure cannot be renamed."
 
 _KEPT = ("academic_year_id", "class_grade_id", "created_by_id", "created_at",
@@ -24,6 +26,12 @@ _HEAD_IN_USE = (
     "ON s.id = l.structure_id WHERE l.head_id = OLD.id AND s.status <> 'DRAFT')"
 )
 _NOT_DRAFT = "(SELECT status FROM fees_feestructure WHERE id = {row}.structure_id) <> 'DRAFT'"
+
+
+_OTHER_DATE = (
+    "EXISTS (SELECT 1 FROM fees_feestructureline WHERE structure_id = NEW.structure_id "
+    "AND LOWER(instalment_name) = LOWER(NEW.instalment_name) AND due_date <> NEW.due_date{extra})"
+)
 
 
 def _sqlite_trigger(name, event, table, condition, message):
@@ -48,6 +56,10 @@ SQLITE = [
                     f"{_NOT_DRAFT.format(row='OLD')} OR {_NOT_DRAFT.format(row='NEW')}", LINE),
     _sqlite_trigger("fees_line_delete", "DELETE", "fees_feestructureline",
                     _NOT_DRAFT.format(row="OLD"), LINE),
+    _sqlite_trigger("fees_line_date_insert", "INSERT", "fees_feestructureline",
+                    _OTHER_DATE.format(extra=""), DATE),
+    _sqlite_trigger("fees_line_date_update", "UPDATE", "fees_feestructureline",
+                    _OTHER_DATE.format(extra=" AND id <> OLD.id"), DATE),
     _sqlite_trigger("fees_head_rename", "UPDATE OF name", "fees_feehead",
                     f"NEW.name <> OLD.name AND {_HEAD_IN_USE}", HEAD),
 ]
@@ -55,7 +67,10 @@ SQLITE_REVERSE = [
     f"DROP TRIGGER IF EXISTS fees_{table}_{event};"
     for table in ("structure", "line")
     for event in ("insert", "update", "delete")
-] + ["DROP TRIGGER IF EXISTS fees_head_rename;"]
+] + [
+    f"DROP TRIGGER IF EXISTS fees_{name};"
+    for name in ("head_rename", "line_date_insert", "line_date_update")
+]
 
 
 def _raise(message):
@@ -101,6 +116,11 @@ POSTGRES = [
             SELECT status INTO parent_status FROM fees_feestructure
                 WHERE id = NEW.structure_id FOR SHARE;
             IF parent_status <> 'DRAFT' THEN {_raise(LINE)} END IF;
+            IF EXISTS (SELECT 1 FROM fees_feestructureline
+                       WHERE structure_id = NEW.structure_id AND id <> NEW.id
+                         AND LOWER(instalment_name) = LOWER(NEW.instalment_name)
+                         AND due_date <> NEW.due_date)
+            THEN {_raise(DATE)} END IF;
             RETURN NEW;
         END IF;
         RETURN OLD;

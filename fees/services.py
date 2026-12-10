@@ -55,6 +55,15 @@ def add_line(structure_pk, *, head, instalment_name, due_date, amount):
         due_date=due_date, amount=amount,
     )
     line.full_clean()
+    # One due date per instalment. The structure row is locked, so this cannot be raced.
+    other = structure.lines.filter(instalment_name__iexact=line.instalment_name).exclude(
+        due_date=line.due_date
+    ).first()
+    if other:
+        raise ValidationError(
+            f"{other.instalment_name} is due on {other.due_date:%d %b %Y}. All charges in an "
+            "instalment share one due date."
+        )
     line.save()
     return line
 

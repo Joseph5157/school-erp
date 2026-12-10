@@ -175,6 +175,22 @@ class RuleTests(FeeCase):
         with self.assertRaisesMessage(ValidationError, "already in that instalment"):
             self.charge(structure, instalment_name="term 1")
 
+    def test_the_charges_of_one_instalment_share_one_due_date(self):
+        structure = self.draft()
+        self.charge(structure)
+        exam = FeeHead.objects.create(name="Exam fee")
+        with self.assertRaisesMessage(ValidationError, "share one due date"):
+            self.charge(structure, head=exam, instalment_name="term 1",
+                        due_date=date(2026, 6, 20))
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FeeStructureLine.objects.create(
+                structure=structure, head=exam, instalment_name="Term 1",
+                due_date=date(2026, 6, 20), amount=Decimal("10.00"))
+        second = self.charge(structure, head=exam)
+        with self.assertRaises(IntegrityError), transaction.atomic():
+            FeeStructureLine.objects.filter(pk=second.pk).update(due_date=date(2026, 6, 20))
+        self.charge(structure, instalment_name="Term 2", due_date=date(2026, 9, 10))
+
     def test_head_names_are_unique_whatever_the_capitals(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
             FeeHead.objects.create(name="TUITION")
