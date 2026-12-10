@@ -1,0 +1,33 @@
+{% extends "base.html" %}
+{% block title %}Fee heads{% endblock %}
+{% block content %}
+{% if perms.fees.add_feehead %}{% url 'fees:head-create' as create_url %}{% endif %}
+{% include "partials/_page_header.html" with eyebrow="Fees" title="Fee heads" purpose="The kinds of charge your school collects." primary_url=create_url primary_label="Add fee head" only %}
+{% if heads %}
+<ul class="erp-setup-cards" role="list">
+    {% for head in heads %}
+    <li class="erp-setup-card">
+        <div class="erp-setup-card-head">
+            <span class="erp-setup-card-title">{{ head.name }}</span>
+            {% if head.is_archived %}{% include "partials/_status_badge.html" with label="Archived" tone="neutral" only %}{% else %}{% include "partials/_status_badge.html" with label="In use" tone="active" only %}{% endif %}
+        </div>
+        {% if perms.fees.change_feehead %}
+        <div class="erp-setup-card-actions">
+            <a class="btn btn-outline-secondary btn-sm" href="{% url 'fees:head-update' head.pk %}">Edit<span class="visually-hidden"> {{ head.name }}</span></a>
+            {% if head.is_archived %}
+            <form method="post" action="{% url 'fees:head-restore' head.pk %}" class="d-inline">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-secondary btn-sm">Restore<span class="visually-hidden"> {{ head.name }}</span></button>
+            </form>
+            {% else %}
+            <a class="btn btn-outline-secondary btn-sm" href="{% url 'fees:head-archive' head.pk %}">Archive<span class="visually-hidden"> {{ head.name }}</span></a>
+            {% endif %}
+        </div>
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+{% else %}
+{% include "partials/_empty.html" with title="No fee heads yet." only %}
+{% endif %}
+{% endblock %}

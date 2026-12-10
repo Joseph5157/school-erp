@@ -2,6 +2,7 @@
 
 from dataclasses import dataclass
 
+from django.conf import settings
 from django.urls import reverse
 
 from core.authorization import user_areas
@@ -15,6 +16,7 @@ class NavLink:
     mobile_label: str | None = None  # shorter label for the phone bottom bar
     icon: str | None = None  # key into partials/_tab_icon.html (Teacher tabs) or partials/_icon.html (office sidebar)
     year_arg: bool = False  # URL takes the current Academic Year pk; hidden when there is none
+    flag: str | None = None  # name of a setting that must be on for the link to show
 
 
 OFFICE_NAV = (
@@ -40,6 +42,12 @@ OFFICE_NAV = (
         NavLink("Announcements", "core:announcement-list", "core.view_announcement", icon="announcements"),
         NavLink("Message queue", "core:notifications-to-send", "core.send_notification", icon="queue"),
         NavLink("Documents", "core:document-index", "core.issue_document", icon="documents"),
+    )),
+    ("Fees", (
+        NavLink("Fee heads", "fees:head-list", "fees.view_feehead", icon="feeheads",
+                flag="FEES_ENABLED"),
+        NavLink("Fee structures", "fees:structure-list", "fees.view_feestructure", icon="feestructures",
+                flag="FEES_ENABLED"),
     )),
     ("Data tools", (
         NavLink("Import", "core:import-list", "core.view_importbatch", icon="import"),
@@ -121,7 +129,9 @@ def office_nav(user, url_name, section=None, counts=None, year=None):
         visible = [
             _link(link, url_name, section, counts, year)
             for link in links
-            if (link.perm is None or user.has_perm(link.perm)) and (year is not None or not link.year_arg)
+            if (link.flag is None or getattr(settings, link.flag))
+            and (link.perm is None or user.has_perm(link.perm))
+            and (year is not None or not link.year_arg)
         ]
         if visible:
             groups.append({

@@ -128,6 +128,11 @@ admin, and the counts are read only with the `usage_report` management command o
 (docs/OPERATIONS.md). The usage beacon (`/u/`) accepts signed-in posts of allow-listed events for
 the caller's own areas and returns nothing; signed-out requests get 401.
 
+## Fees
+
+Fee pages need `fees.*` permissions and `FEES_ENABLED`. Only the **Fees Administrators** group
+holds them; School Administrators do not.
+
 ## The route inventory guard
 
 `core/tests/route_permissions.json` pins the permission each route enforces, and which

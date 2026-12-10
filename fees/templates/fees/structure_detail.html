@@ -1,0 +1,51 @@
+{% extends "base.html" %}
+{% block title %}{{ structure }}{% endblock %}
+{% block content %}
+{% include "partials/_page_header.html" with eyebrow="Fee structure" title=structure.class_grade.name purpose=structure.academic_year.name status_label=structure.get_status_display status_tone="neutral" only %}
+<p><a href="{% url 'fees:structure-list' %}">Back to fee structures</a></p>
+{% if lines %}
+<ul class="erp-setup-cards" role="list">
+    {% for line in lines %}
+    <li class="erp-setup-card">
+        <div class="erp-setup-card-head">
+            <span class="erp-setup-card-title">{{ line.head.name }}</span>
+            <span class="fw-semibold text-nowrap">₹{{ line.amount|floatformat:"2g" }}</span>
+        </div>
+        <div class="erp-setup-card-meta">{{ line.instalment_name }}, due {{ line.due_date|date:"j M Y" }}{% if line.head.is_archived %} (archived fee head){% endif %}</div>
+        {% if structure.is_draft and perms.fees.delete_feestructureline %}
+        <div class="erp-setup-card-actions">
+            <form method="post" action="{% url 'fees:line-remove' line.pk %}">
+                {% csrf_token %}
+                <button type="submit" class="btn btn-outline-secondary btn-sm">Remove<span class="visually-hidden"> {{ line }}</span></button>
+            </form>
+        </div>
+        {% endif %}
+    </li>
+    {% endfor %}
+</ul>
+<p class="fw-semibold">Total ₹{{ total|floatformat:"2g" }}</p>
+{% else %}
+{% include "partials/_empty.html" with title="No charges yet." only %}
+{% endif %}
+
+{% if perms.fees.change_feestructure %}
+    {% if structure.is_draft and lines %}
+    <p><a class="btn btn-primary" href="{% url 'fees:structure-activate' structure.pk %}">Activate</a></p>
+    {% elif structure.status == "ACTIVE" %}
+    <p><a class="btn btn-outline-secondary" href="{% url 'fees:structure-retire' structure.pk %}">Retire</a></p>
+    {% endif %}
+{% endif %}
+
+{% if structure.is_draft and perms.fees.add_feestructureline %}
+<h2 class="h5 mt-4">Add a charge</h2>
+<form method="post" action="{% url 'fees:line-add' structure.pk %}" class="erp-form">
+    {% csrf_token %}
+    {% include "partials/_form_required_legend.html" %}
+    {% include "partials/_form_error_summary.html" with form=form only %}
+    {% include "partials/_form_fields.html" with form=form only %}
+    <div class="erp-form-actions">
+        <button type="submit" class="btn btn-primary" data-erp-once>Add charge</button>
+    </div>
+</form>
+{% endif %}
+{% endblock %}

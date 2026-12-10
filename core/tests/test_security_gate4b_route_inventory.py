@@ -81,7 +81,7 @@ class RouteInventoryTests(SimpleTestCase):
                 live.add(f"root:{pattern.name}")
             elif isinstance(pattern, URLResolver) and pattern.namespace == "admin":
                 live.add("root:admin")
-            elif isinstance(pattern, URLResolver) and pattern.namespace in ("core", "portal"):
+            elif isinstance(pattern, URLResolver) and pattern.namespace in ("core", "portal", "fees"):
                 live |= {f"{pattern.namespace}:{p.name}" for p in pattern.url_patterns}
             else:
                 self.fail(f"The URL table has a route the inventory does not know: {pattern}")

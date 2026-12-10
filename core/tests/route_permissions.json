@@ -1752,6 +1752,141 @@
     "route": "timetable/slots/<int:pk>/end/",
     "view": "timetable_views.timetable_slot_end"
   },
+  "fees:head-archive": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.change_feehead"
+    ],
+    "route": "heads/<int:pk>/archive/",
+    "view": "views.head_archive"
+  },
+  "fees:head-create": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.add_feehead"
+    ],
+    "route": "heads/add/",
+    "view": "views.head_create"
+  },
+  "fees:head-list": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.view_feehead"
+    ],
+    "route": "heads/",
+    "view": "views.head_list"
+  },
+  "fees:head-restore": {
+    "flags": [
+      "fees_enabled",
+      "require_POST"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.change_feehead"
+    ],
+    "route": "heads/<int:pk>/restore/",
+    "view": "views.head_restore"
+  },
+  "fees:head-update": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.change_feehead"
+    ],
+    "route": "heads/<int:pk>/edit/",
+    "view": "views.head_update"
+  },
+  "fees:line-add": {
+    "flags": [
+      "fees_enabled",
+      "require_POST"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.add_feestructureline"
+    ],
+    "route": "structures/<int:pk>/charges/add/",
+    "view": "views.line_add"
+  },
+  "fees:line-remove": {
+    "flags": [
+      "fees_enabled",
+      "require_POST"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.delete_feestructureline"
+    ],
+    "route": "charges/<int:pk>/remove/",
+    "view": "views.line_remove"
+  },
+  "fees:structure-activate": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.change_feestructure"
+    ],
+    "route": "structures/<int:pk>/activate/",
+    "view": "views.structure_activate"
+  },
+  "fees:structure-create": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.add_feestructure"
+    ],
+    "route": "structures/add/",
+    "view": "views.structure_create"
+  },
+  "fees:structure-detail": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.view_feestructure"
+    ],
+    "route": "structures/<int:pk>/",
+    "view": "views.structure_detail"
+  },
+  "fees:structure-list": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.view_feestructure"
+    ],
+    "route": "structures/",
+    "view": "views.structure_list"
+  },
+  "fees:structure-retire": {
+    "flags": [
+      "fees_enabled"
+    ],
+    "inner": [],
+    "perms": [
+      "fees.change_feestructure"
+    ],
+    "route": "structures/<int:pk>/retire/",
+    "view": "views.structure_retire"
+  },
   "portal:attendance": {
     "flags": [
       "guardian_required",

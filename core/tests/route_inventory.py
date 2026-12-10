@@ -1,7 +1,7 @@
 """Source-level map of every route to the permission its view enforces (Security Gate 4B).
 
-`build_inventory()` reads the root URLconf (`config/urls.py`) and the two URLconfs it includes
-(`core/urls.py`, `core/portal_urls.py`), then each view function's decorators and in-body
+`build_inventory()` reads the root URLconf (`config/urls.py`) and the URLconfs it includes
+(`core/urls.py`, `core/portal_urls.py`, `fees/urls.py`), then each view function's decorators and in-body
 permission checks, with `ast`; it imports no project code and needs no database. The result is
 pinned in `route_permissions.json`, so a route whose permission changes, or a new route, shows up
 as a failing test and a reviewed diff instead of a silent change.
@@ -30,9 +30,10 @@ URL_FILES = (
     ("config/urls.py", "root"),
     ("core/urls.py", "core"),
     ("core/portal_urls.py", "portal"),
+    ("fees/urls.py", "fees"),
 )
 # The only `include()` targets that are understood, because they are scanned above.
-KNOWN_INCLUDES = {"core.portal_urls", "core.urls"}
+KNOWN_INCLUDES = {"core.portal_urls", "core.urls", "fees.urls"}
 DATA_ACCESS = ROOT / "core" / "data_access.py"
 
 # Routes owned by Django, not scanned for permissions. Each needs a stated reason; adding one is
