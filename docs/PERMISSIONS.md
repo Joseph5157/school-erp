@@ -130,8 +130,8 @@ the caller's own areas and returns nothing; signed-out requests get 401.
 
 ## Fees
 
-Fee pages need `fees.*` permissions and `FEES_ENABLED`. Only the **Fees Administrators** group
-holds them; School Administrators do not.
+Fee pages need `fees.*` permissions and `FEES_ENABLED`. Among groups, only **Fees
+Administrators** holds them; School Administrators do not. Superusers hold every permission.
 
 ## The route inventory guard
 

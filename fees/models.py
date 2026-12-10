@@ -41,6 +41,11 @@ class FeeHead(models.Model):
     def is_archived(self):
         return self.archived_at is not None
 
+    @property
+    def name_is_fixed(self):
+        """An active or retired structure shows this name, so it may no longer change."""
+        return self.pk is not None and self.lines.exclude(structure__status="DRAFT").exists()
+
 
 class FeeStructure(models.Model):
     class Status(models.TextChoices):

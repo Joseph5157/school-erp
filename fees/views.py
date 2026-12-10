@@ -39,9 +39,16 @@ def _head_form(request, head):
     creating = head.pk is None
     form = FeeHeadForm(request.POST or None, instance=head)
     if request.method == "POST" and form.is_valid():
-        form.save()
-        messages.success(request, "Fee head created." if creating else "Fee head updated.")
-        return redirect("fees:head-list")
+        try:
+            if creating:
+                form.save()
+            else:
+                services.rename_head(head.pk, form.cleaned_data["name"])
+        except ValidationError as error:
+            form.add_error("name", error.messages)
+        else:
+            messages.success(request, "Fee head created." if creating else "Fee head updated.")
+            return redirect("fees:head-list")
     return render(request, "fees/head_form.html", {"form": form, "creating": creating})
 
 

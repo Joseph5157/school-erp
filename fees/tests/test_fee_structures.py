@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 from django.contrib import admin
 from django.contrib.auth import get_user_model
@@ -11,7 +12,14 @@ from django.db import IntegrityError, transaction
 from django.test import TestCase, override_settings
 from django.urls import reverse
 
-from core.models import TEACHERS_GROUP_NAME, AcademicYear, ClassGrade
+from core import guardian_accounts as ga
+from core.models import (
+    TEACHERS_GROUP_NAME,
+    AcademicYear,
+    ClassGrade,
+    Guardian,
+    GuardianAccount,
+)
 from fees import services
 from fees.models import FeeHead, FeeStructure, FeeStructureLine
 
@@ -115,6 +123,38 @@ class RuleTests(FeeCase):
         line.refresh_from_db()
         self.assertEqual(line.amount, Decimal("5000.00"))
 
+    def test_retiring_compares_empty_columns_too(self):
+        """A row activated by raw SQL has no activator; it can retire, and only retire."""
+        structure = self.draft()
+        rows = FeeStructure.objects.filter(pk=structure.pk)
+        rows.update(status="ACTIVE")
+        for change in ({"activated_by": self.admin}, {"activated_at": "2026-06-01T00:00:00Z"}):
+            with self.subTest(change), self.assertRaises(IntegrityError), transaction.atomic():
+                rows.update(status="RETIRED", **change)
+        self.assertEqual(rows.update(status="RETIRED"), 1)
+
+    def test_a_head_is_renamed_only_while_drafts_alone_use_it(self):
+        self.charge(self.draft())
+        self.assertEqual(services.rename_head(self.head.pk, "Tuition fee").name, "Tuition fee")
+        self.head.refresh_from_db()
+        structure = self.active()
+        for state in ("ACTIVE", "RETIRED"):
+            with self.subTest(state):
+                with self.assertRaisesMessage(ValidationError, "cannot be renamed"):
+                    services.rename_head(self.head.pk, "Something else")
+                with self.assertRaises(IntegrityError), transaction.atomic():
+                    FeeHead.objects.filter(pk=self.head.pk).update(name="Something else")
+            if state == "ACTIVE":
+                services.retire(structure.pk, self.admin)
+        services.archive_head(self.head, self.admin)  # archiving is still allowed
+
+    def test_an_unexpected_database_error_is_not_reported_as_a_duplicate(self):
+        structure = self.draft()
+        self.charge(structure)
+        with mock.patch.object(FeeStructure, "save", side_effect=IntegrityError("other")):
+            with self.assertRaisesMessage(IntegrityError, "other"):
+                services.activate(structure.pk, self.admin)
+
     def test_a_charge_cannot_be_moved_from_a_draft_to_an_active_structure(self):
         active = self.active()
         draft = self.draft()
@@ -189,6 +229,24 @@ class PageTests(FeeCase):
                 self.assert_every_route(403)
         self.assertEqual(FeeStructure.objects.exclude(status="DRAFT").count(), 0)
 
+    def test_guardians_are_refused(self):
+        account, _ = ga.create_guardian_account(
+            guardian=Guardian.objects.create(full_name="Meena Rao"), username="meena",
+            method=GuardianAccount.VerificationMethod.EXISTING_RECORDS, note="known",
+            actor=self.admin)
+        account.user.must_change_password = False
+        account.user.save(update_fields=["must_change_password"])
+        self.client.force_login(account.user)
+        self.assert_every_route(403)
+
+    def test_a_fees_administrator_alone_reaches_the_pages_but_gets_no_office_menu(self):
+        """Current behaviour, recorded: fees need their own area before the cashier role."""
+        self.client.force_login(login_in("fees-only", "Fees Administrators"))
+        page = self.client.get(reverse("fees:head-list"))
+        self.assertEqual(page.status_code, 200)
+        self.assertNotContains(page, reverse("fees:structure-list"))
+        self.assertNotContains(page, reverse("core:student-list"))
+
     def test_signed_out_visitors_are_sent_to_sign_in(self):
         response = self.client.get(reverse("fees:head-list"))
         self.assertEqual(response.status_code, 302)
@@ -232,6 +290,15 @@ class PageTests(FeeCase):
         self.assertContains(self.client.get(reverse("fees:structure-list")), "1,250.50")
         page = self.client.get(reverse("fees:structure-detail", args=[structure.pk]))
         self.assertNotContains(page, "Add a charge")
+
+    def test_renaming_a_head_in_use_shows_why_it_is_refused(self):
+        self.active()
+        self.client.force_login(self.admin)
+        response = self.client.post(
+            reverse("fees:head-update", args=[self.head.pk]), {"name": "Other"})
+        self.assertContains(response, "cannot be renamed")
+        self.head.refresh_from_db()
+        self.assertEqual(self.head.name, "Tuition")
 
     def test_a_duplicate_charge_shows_a_message_on_the_form(self):
         self.client.force_login(self.admin)

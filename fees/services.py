@@ -4,7 +4,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from fees.models import FeeStructure, FeeStructureLine
+from fees.models import FeeHead, FeeStructure, FeeStructureLine
 
 Status = FeeStructure.Status
 
@@ -15,6 +15,23 @@ def _locked(structure_pk, expected, message):
     if structure.status != expected:
         raise ValidationError(message)
     return structure
+
+
+NAME_FIXED = (
+    "An active or retired structure uses this fee head, so it cannot be renamed. "
+    "Archive it and add a new fee head instead."
+)
+
+
+@transaction.atomic
+def rename_head(head_pk, name):
+    head = FeeHead.objects.select_for_update(no_key=True).get(pk=head_pk)
+    if name != head.name:
+        if head.name_is_fixed:
+            raise ValidationError(NAME_FIXED)
+        head.name = name
+        head.save(update_fields=["name", "updated_at"])
+    return head
 
 
 def archive_head(head, actor):
@@ -51,6 +68,10 @@ def remove_line(structure_pk, line_pk):
 @transaction.atomic
 def activate(structure_pk, actor):
     structure = _locked(structure_pk, Status.DRAFT, "Only a draft structure can be activated.")
+    # Lock the heads too, so none is renamed while this structure starts to depend on its name.
+    list(FeeHead.objects.select_for_update(no_key=True).filter(
+        pk__in=structure.lines.values("head_id")
+    ).order_by("pk"))
     lines = list(structure.lines.select_related("head"))
     if not lines:
         raise ValidationError("Add at least one charge before activating.")
@@ -61,19 +82,22 @@ def activate(structure_pk, actor):
     taken = (
         "This Class/Grade already has an active structure for the year. Retire it first."
     )
-    if FeeStructure.objects.filter(
+    others = FeeStructure.objects.filter(
         academic_year=structure.academic_year_id,
         class_grade=structure.class_grade_id,
         status=Status.ACTIVE,
-    ).exists():
+    )
+    if others.exists():
         raise ValidationError(taken)
     structure.status = Status.ACTIVE
     structure.activated_at, structure.activated_by = timezone.now(), actor
     try:
         with transaction.atomic():
             structure.save(update_fields=["status", "activated_at", "activated_by"])
-    except IntegrityError:  # someone else activated one between the check and the save
-        raise ValidationError(taken) from None
+    except IntegrityError:
+        if others.exists():  # someone else activated one between the check and the save
+            raise ValidationError(taken) from None
+        raise
     return structure
 
 

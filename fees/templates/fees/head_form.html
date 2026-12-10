@@ -4,7 +4,7 @@
 {% if creating %}
 {% include "partials/_page_header.html" with eyebrow="Fees" title="Add fee head" only %}
 {% else %}
-{% include "partials/_page_header.html" with eyebrow="Fees" title="Edit fee head" purpose="Renaming also changes the name shown on existing structures." only %}
+{% include "partials/_page_header.html" with eyebrow="Fees" title="Edit fee head" purpose="The name can change only while no active or retired structure uses this head." only %}
 {% endif %}
 <form method="post" class="erp-form">
     {% csrf_token %}
