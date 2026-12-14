@@ -69,7 +69,7 @@
       "core.view_academicsubjectoffering"
     ],
     "route": "academic-years/<int:pk>/subjects/",
-    "view": "views.academic_year_offerings"
+    "view": "subject_views.academic_year_offerings"
   },
   "core:academic-year-saturday-rule": {
     "flags": [],
@@ -96,7 +96,7 @@
       "core.view_academicterm"
     ],
     "route": "academic-years/<int:pk>/terms/",
-    "view": "views.academic_year_terms"
+    "view": "subject_views.academic_year_terms"
   },
   "core:admin-overview": {
     "flags": [],
@@ -1071,7 +1071,7 @@
       "core.add_academicsubjectoffering"
     ],
     "route": "academic-years/<int:pk>/subjects/add/",
-    "view": "views.offering_create"
+    "view": "subject_views.offering_create"
   },
   "core:offering-reorder": {
     "flags": [
@@ -1082,7 +1082,7 @@
       "core.change_academicsubjectoffering"
     ],
     "route": "academic-years/<int:pk>/subjects/grades/<int:grade_pk>/order/",
-    "view": "views.offering_reorder"
+    "view": "subject_views.offering_reorder"
   },
   "core:offering-update": {
     "flags": [],
@@ -1091,7 +1091,7 @@
       "core.change_academicsubjectoffering"
     ],
     "route": "subject-offerings/<int:pk>/edit/",
-    "view": "views.offering_update"
+    "view": "subject_views.offering_update"
   },
   "core:publication-detail": {
     "flags": [],
@@ -1475,7 +1475,7 @@
       "core.add_subject"
     ],
     "route": "subjects/create/",
-    "view": "views.subject_create"
+    "view": "subject_views.subject_create"
   },
   "core:subject-list": {
     "flags": [],
@@ -1484,7 +1484,7 @@
       "core.view_subject"
     ],
     "route": "subjects/",
-    "view": "views.subject_list"
+    "view": "subject_views.subject_list"
   },
   "core:subject-update": {
     "flags": [],
@@ -1493,7 +1493,7 @@
       "core.change_subject"
     ],
     "route": "subjects/<int:pk>/edit/",
-    "view": "views.subject_update"
+    "view": "subject_views.subject_update"
   },
   "core:teacher-assignment-create": {
     "flags": [],
@@ -1601,7 +1601,7 @@
       "core.add_academicterm"
     ],
     "route": "academic-years/<int:pk>/terms/add/",
-    "view": "views.term_create"
+    "view": "subject_views.term_create"
   },
   "core:term-publication": {
     "flags": [],
@@ -1631,7 +1631,7 @@
       "core.change_academicterm"
     ],
     "route": "terms/<int:pk>/edit/",
-    "view": "views.term_update"
+    "view": "subject_views.term_update"
   },
   "core:timetable-grid": {
     "flags": [],
