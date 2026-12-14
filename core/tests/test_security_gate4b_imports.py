@@ -20,10 +20,10 @@ from core.tests.test_phase7_import import STUDENT_HEADER, ImportFixture, student
 # The only values a problem message may format in: a fixed label or a row number.
 ALLOWED_INTERPOLATIONS = {
     "label",
-    "file_admission_numbers[key]",
-    "file_roll_numbers[section_ref, roll_number]",
-    "file_identities[identity]",
-    "file_names[name_key(full_name)]",
+    "self.file_admission_numbers[key]",
+    "self.file_roll_numbers[section_ref, roll_number]",
+    "self.file_identities[identity]",
+    "self.file_names[name_key(full_name)]",
 }
 
 
@@ -311,7 +311,7 @@ class ImportBatchPermissionTests(ImportFixture):
             "fixed text": '"Class is required."',
             "adjacent literals": '"Class and " "Section are required."',
             "a fixed label": 'f"{label} name is required."',
-            "a row number": 'f"Same admission number as row {file_admission_numbers[key]}."',
+            "a row number": 'f"Same admission number as row {self.file_admission_numbers[key]}."',
         }
         for label, source in safe.items():
             with self.subTest(label):
