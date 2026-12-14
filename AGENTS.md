@@ -43,6 +43,8 @@ Start with [docs/engineering/README.md](docs/engineering/README.md).
 - Database migrations only when the specification says the task includes one. Otherwise,
   `python manage.py makemigrations --check --dry-run` must report no changes.
 - Do not change CI, dependencies or settings unless the task is about them.
+- Put new pages in their own views file, one per feature (like `core/timetable_views.py`),
+  not in `core/views.py`, which is already too long. Fixing a page that is already there is fine.
 
 ## Verification
 
