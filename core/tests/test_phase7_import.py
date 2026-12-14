@@ -550,3 +550,225 @@ class ImportAuthorizationTests(ImportFixture):
         page = self.client.get(reverse("core:import-detail", args=[pending.pk]))
         self.assertContains(page, "Confirm import")
         self.assertContains(page, "Class 5 - A")
+
+
+def class_rows(*pairs):
+    """Parsed Classes sheet rows (sheet row 2 onwards), as `_read_sheet` hands them over."""
+    return [[number, {"class": cls, "section": sec}] for number, (cls, sec) in enumerate(pairs, 2)]
+
+
+def student_record(name="", *, dob="", adm="", cls="Class 5", sec="A", roll="", g1=None, g2=None):
+    """A parsed Students row; guardians are (name, relationship, phone, email)."""
+    values = {"full_name": name, "date_of_birth": dob, "admission_number": adm,
+              "class": cls, "section": sec, "roll_number": roll}
+    for number, guardian in ((1, g1), (2, g2)):
+        for key, value in zip(("name", "relationship", "phone", "email"), guardian or ("",) * 4, strict=True):
+            values[f"guardian{number}_{key}"] = value
+    return values
+
+
+class ValidateBehaviourTests(ImportFixture):
+    """Pins `imports.validate` exactly: every issue in order, and the whole plan.
+
+    Written against the code before `validate` was split into smaller pieces; it must keep
+    passing unchanged. Names, numbers and dates are made up.
+    """
+
+    def setUp(self):
+        super().setUp()
+        archived = {"archived_at": timezone.now(), "archived_by": self.admin}
+        self.section_b = Section.objects.create(class_grade=self.class5, name="B")
+        Section.objects.filter(pk=self.section_b.pk).update(**archived)
+        class7 = ClassGrade.objects.create(name="Class 7")
+        Section.objects.create(class_grade=class7, name="A")
+        ClassGrade.objects.filter(pk=class7.pk).update(**archived)
+        ClassGrade.objects.create(name="Class 8")
+        old = Applicant.objects.create(full_name="Old Pupil", admission_status="ACCEPTED")
+        student = old.progress_to_student()
+        student.date_of_birth = datetime.date(2012, 2, 2)
+        student.save()
+        student.set_admission_number("OLD-1")
+        AcademicEnrollment.objects.create(
+            student=student, academic_year=self.year, class_grade=self.class5,
+            section=self.section_a, start_date=self.start, roll_number=9)
+        self.meera = Guardian.objects.create(full_name="Meera Existing", phone="9876500001")
+
+    def run_validate(self, sheets, start=None):
+        plan, issues = imports.validate(sheets, self.year, start or self.start)
+        found = [(i.sheet, i.row, i.column, i.level, i.message) for i in issues]
+        return plan, found
+
+    def test_a_messy_classes_sheet(self):
+        classes = class_rows(
+            ("", "X"), ("Class 6", ""), ("", ""), ("C" * 101, "A"), ("Class 6", "B"),
+            ("class  6", "b"), ("Class 6", "C"), ("Class 7", "A"), ("Class 5", "B"),
+            ("Class 8", "D"), ("Class 5", "A"), ("Class 5", "a"),
+        )
+        plan, found = self.run_validate({"Classes": classes, "Students": []})
+        self.assertEqual(found, [
+            ("Classes", 2, "Class", "ERROR", "Class is required."),
+            ("Classes", 3, "Section", "ERROR", "Section is required."),
+            ("Classes", 4, "Class", "ERROR", "Class is required."),
+            ("Classes", 4, "Section", "ERROR", "Section is required."),
+            ("Classes", 5, "", "ERROR", "Class and Section names are limited to 100 characters."),
+            ("Classes", 7, "", "WARNING", "This Class and Section is listed twice."),
+            ("Classes", 9, "", "ERROR",
+                "This Class and Section is archived. Restore it first or use another."),
+            ("Classes", 10, "", "ERROR",
+                "This Class and Section is archived. Restore it first or use another."),
+            ("Classes", 13, "", "WARNING", "This Class and Section is listed twice."),
+            ("Students", None, "", "ERROR", "The Students sheet has no rows to import."),
+        ])
+        # Only the listed pairs that may be created; "Class 5" "A" already exists.
+        self.assertEqual(plan.classes, ["Class 6"])
+        self.assertEqual(plan.sections, [("class 6", "B"), ("class 6", "C"), ("class 8", "D")])
+        self.assertEqual(plan.guardians, [])
+        self.assertEqual(plan.students, [])
+
+    def test_a_messy_students_sheet(self):
+        future = (business_today() + datetime.timedelta(days=3)).isoformat()
+        rows = [
+            [2, student_record("Asha Test", dob="2013-01-05", adm="N-1", roll="1",
+                               g1=("Ravi Kumar", "Father", "9876543210", ""))],
+            [3, student_record("Arun Test", dob="05/02/2014", adm="n-2", roll="2",
+                               g1=("ravi  kumar", "father", "98765 43210", ""),
+                               g2=("Meera Existing", "Mother", "+91 98765 00001", "m@example.com"))],
+            [4, student_record("", dob="31/02/2012", adm="bad adm!", cls="", roll="abc",
+                               g1=("", "Aunt", "123", "nope"),
+                               g2=("G" * 256, "Father", "9876500002", ""))],
+            [5, student_record("A" * 256, dob=future, adm="old-1", sec="Z", roll="1",
+                               g1=("Solo Guardian", "Other", "", ""))],
+            [6, student_record("Zoe \u00d1", adm="N-1", sec="B", roll="5",
+                               g1=("Ravi Kumar", "Father", "9876543210", ""))],
+            [7, student_record("Asha Test", dob="2013-01-05", roll="1")],
+            [8, student_record("asha  test", cls="Class 6", sec="B", roll="1")],
+            [9, student_record("Old Pupil", dob="2012-02-02", roll="9",
+                               g1=("Ravi Kumar", "Father", "9876543210", ""),
+                               g2=("ravi kumar", "Mother", "09876543210", ""))],
+            [10, student_record("Priya Test", cls="Class 8", sec="D",
+                                g1=("Sita Other", "Mother", "9876500001", ""),
+                                g2=("Ravi", "Other", "", "R@Example.com"))],
+            [11, student_record("Lone Row", sec="")],
+            [12, student_record("Max Roll", roll="40000")],
+            [13, student_record("Zero Roll", roll="0",
+                                g1=("Ravi Kumar", "Father", "9876543210", ""))],
+            [14, student_record("Dee Test", dob="2015-05-05", roll="3",
+                                g2=("Eve", "Guardian", "", "eve@example.com"))],
+            # A row that fails still registers its roll number, admission number and name.
+            [15, student_record("Kai Test", sec="B", roll="5")],
+            [16, student_record("Zed Test", adm="F-1", roll="abc")],
+            [17, student_record("Yan Test", adm="f-1")],
+            [18, student_record("A" * 256)],
+        ]
+        classes = class_rows(("Class 6", "B"), ("Class 8", "D"))
+        plan, found = self.run_validate({"Classes": classes, "Students": rows})
+        self.assertEqual(found, [
+            ("Students", 4, "Full name", "ERROR", "Full name is required."),
+            ("Students", 4, "Date of birth", "ERROR", "Use a date cell, YYYY-MM-DD or DD/MM/YYYY."),
+            ("Students", 4, "Admission number", "ERROR",
+                "Use letters, digits, slash, dot, underscore or hyphen (up to 30)."),
+            ("Students", 4, "Class", "ERROR", "Class and Section are required."),
+            ("Students", 4, "Roll number", "ERROR", "Roll number must be a positive whole number."),
+            ("Students", 4, "Guardian 1 name", "ERROR", "Guardian 1 name is required."),
+            ("Students", 4, "Guardian 1 relationship", "ERROR",
+                "Use Father, Mother, Guardian, Grandparent or Other."),
+            ("Students", 4, "Guardian 1 phone", "ERROR",
+                "Phone number not recognised; use a 10-digit mobile or +country code."),
+            ("Students", 4, "Guardian 1 email", "ERROR", "Email address is not valid."),
+            ("Students", 4, "Guardian 2 name", "ERROR", "Name is longer than 255 characters."),
+            ("Students", 5, "Full name", "ERROR", "Full name is longer than 255 characters."),
+            ("Students", 5, "Date of birth", "ERROR", "Date of birth cannot be in the future."),
+            ("Students", 5, "Admission number", "ERROR",
+                "Another Student already has this admission number."),
+            ("Students", 5, "Section", "ERROR",
+                "This Class and Section does not exist. Create it first or list it on the Classes sheet."),
+            ("Students", 5, "Guardian 1 phone", "WARNING",
+                "No phone or email: this guardian cannot be matched to siblings or receive messages."),
+            ("Students", 6, "Full name", "ERROR",
+                "Enter the name in English (Latin letters) only."),
+            ("Students", 6, "Admission number", "ERROR", "Same admission number as row 2."),
+            ("Students", 6, "Section", "ERROR",
+                "This Class and Section is archived. Restore it first or use another."),
+            ("Students", 7, "Roll number", "ERROR", "Same roll number and Section as row 2."),
+            ("Students", 7, "Full name", "WARNING", "Same name and date of birth as row 2."),
+            ("Students", 8, "Guardian 1 name", "WARNING",
+                "No guardian listed: this student will have no guardian, so no portal access or messages until one is added."),
+            ("Students", 8, "Full name", "WARNING", "Same name as row 2."),
+            ("Students", 9, "Roll number", "ERROR",
+                "This roll number is already used in this Section for this Academic Year."),
+            ("Students", 9, "Guardian 2 name", "ERROR",
+                "The same guardian is listed twice for this student."),
+            ("Students", 9, "Full name", "WARNING",
+                "A Student with the same name and date of birth already exists. Check this is not a duplicate."),
+            ("Students", 10, "Guardian 1 phone", "WARNING",
+                "This phone belongs to an existing guardian with a different name; a new guardian record will be created. Check before importing."),
+            ("Students", 11, "Section", "ERROR", "Class and Section are required."),
+            ("Students", 12, "Roll number", "ERROR",
+                "Roll number must be a positive whole number."),
+            ("Students", 13, "Roll number", "ERROR",
+                "Roll number must be a positive whole number."),
+            ("Students", 15, "Section", "ERROR",
+                "This Class and Section is archived. Restore it first or use another."),
+            ("Students", 15, "Roll number", "ERROR", "Same roll number and Section as row 6."),
+            ("Students", 16, "Roll number", "ERROR",
+                "Roll number must be a positive whole number."),
+            ("Students", 17, "Admission number", "ERROR", "Same admission number as row 16."),
+            ("Students", 18, "Full name", "ERROR", "Full name is longer than 255 characters."),
+            ("Students", 18, "Full name", "WARNING", "Same name as row 5."),
+        ])
+        self.assertEqual(plan.classes, ["Class 6"])
+        self.assertEqual(plan.sections, [("class 6", "B"), ("class 8", "D")])
+        # A failing row still adds its guardians (rows 5 and 14 show it), and a guardian
+        # shared by several rows is listed once (Ravi Kumar, rows 2 and 3).
+        self.assertEqual(plan.guardians, [
+            {"full_name": "Ravi Kumar", "phone": "+919876543210", "email": "",
+             "existing_id": None, "first_row": 2},
+            {"full_name": "Meera Existing", "phone": "+919876500001", "email": "m@example.com",
+             "existing_id": self.meera.pk, "first_row": 3},
+            {"full_name": "Solo Guardian", "phone": "", "email": "",
+             "existing_id": None, "first_row": 5},
+            {"full_name": "Sita Other", "phone": "+919876500001", "email": "",
+             "existing_id": None, "first_row": 10},
+            {"full_name": "Ravi", "phone": "", "email": "R@Example.com",
+             "existing_id": None, "first_row": 10},
+            {"full_name": "Eve", "phone": "", "email": "eve@example.com",
+             "existing_id": None, "first_row": 14},
+        ])
+        new_b = ("new", "class 6", "b")
+        new_d = ("new", "class 8", "d")
+        self.assertEqual(plan.students, [
+            {"row": 2, "placement": "Class 5 - A", "full_name": "Asha Test",
+             "date_of_birth": datetime.date(2013, 1, 5), "admission_number": "N-1",
+             "section": self.section_a, "roll_number": 1,
+             "links": [{"guardian": 0, "relationship": "FATHER"}]},
+            {"row": 3, "placement": "Class 5 - A", "full_name": "Arun Test",
+             "date_of_birth": datetime.date(2014, 2, 5), "admission_number": "n-2",
+             "section": self.section_a, "roll_number": 2,
+             "links": [{"guardian": 0, "relationship": "FATHER"},
+                       {"guardian": 1, "relationship": "MOTHER"}]},
+            {"row": 8, "placement": "Class 6 - B (new)", "full_name": "asha  test",
+             "date_of_birth": None, "admission_number": None,
+             "section": new_b, "roll_number": 1, "links": []},
+            {"row": 10, "placement": "Class 8 - D (new)", "full_name": "Priya Test",
+             "date_of_birth": None, "admission_number": None,
+             "section": new_d, "roll_number": None,
+             "links": [{"guardian": 3, "relationship": "MOTHER"},
+                       {"guardian": 4, "relationship": "OTHER"}]},
+            {"row": 14, "placement": "Class 5 - A", "full_name": "Dee Test",
+             "date_of_birth": datetime.date(2015, 5, 5), "admission_number": None,
+             "section": self.section_a, "roll_number": 3,
+             "links": [{"guardian": 5, "relationship": "GUARDIAN"}]},
+        ])
+
+    def test_batch_dates_and_an_empty_students_sheet(self):
+        far = business_today() + datetime.timedelta(days=1000)
+        for start in (far, far.isoformat()):
+            with self.subTest(start=start):
+                plan, found = self.run_validate({}, start=start)
+                self.assertEqual(found, [
+                    ("Batch", None, "", "ERROR", "The enrollment start date is outside the Academic Year."),
+                    ("Batch", None, "", "ERROR", "The enrollment start date cannot be in the future."),
+                    ("Students", None, "", "ERROR", "The Students sheet has no rows to import."),
+                ])
+                self.assertEqual((plan.classes, plan.sections, plan.guardians, plan.students),
+                                 ([], [], [], []))

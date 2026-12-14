@@ -332,275 +332,331 @@ class _Context:
         )
 
 
-def validate(sheets, academic_year, enrollment_start_date):
-    """Return (Plan, [Issue]) for parsed rows. Never writes."""
-    issues = []
-    plan = Plan()
+class _Validation:
+    """One run of validate(): the shared state, and one short method per check.
 
-    def error(sheet, row, column, message):
-        issues.append(Issue(sheet, row, column, "ERROR", message))
+    The methods run in the order the office sees the problems. A check that fails clears the
+    row's `ok` but never stops the checks after it. Problem messages are fixed text plus a
+    label or a row number, never a cell value (Security Gate 4B).
+    """
 
-    def warn(sheet, row, column, message):
-        issues.append(Issue(sheet, row, column, "WARNING", message))
+    def __init__(self):
+        self.context = None  # loaded by validate() after the batch date checks
+        self.plan = Plan()
+        self.issues = []
+        self.allowed_sections = {}  # (class key, section key) -> (class name, section name)
+        self.guardians = {}  # identity -> index into plan.guardians
+        self.file_admission_numbers = {}
+        self.file_roll_numbers = {}
+        self.file_identities = {}
+        self.file_names = {}
 
-    start = enrollment_start_date
-    if isinstance(start, str):
-        start = datetime.date.fromisoformat(start)
-    if not academic_year.contains(start):
-        error(BATCH, None, "", "The enrollment start date is outside the Academic Year.")
-    if start > business_today():
-        error(BATCH, None, "", "The enrollment start date cannot be in the future.")
+    def error(self, sheet, row, column, message):
+        self.issues.append(Issue(sheet, row, column, "ERROR", message))
 
-    context = _Context(academic_year)
+    def warn(self, sheet, row, column, message):
+        self.issues.append(Issue(sheet, row, column, "WARNING", message))
+
+    def check_batch_dates(self, academic_year, enrollment_start_date):
+        start = enrollment_start_date
+        if isinstance(start, str):
+            start = datetime.date.fromisoformat(start)
+        if not academic_year.contains(start):
+            self.error(BATCH, None, "", "The enrollment start date is outside the Academic Year.")
+        if start > business_today():
+            self.error(BATCH, None, "", "The enrollment start date cannot be in the future.")
 
     # Classes sheet: explicit list of Class/Section pairs that may be created.
-    new_classes = {}  # class key -> display name
-    allowed_sections = {}  # (class key, section key) -> (class name, section name)
-    for row, record in sheets.get(SHEET_CLASSES, []):
+
+    def read_classes(self, rows):
+        new_classes = {}  # class key -> display name
+        for row, record in rows:
+            self.read_class_row(row, record, new_classes)
+        self.plan.classes = list(new_classes.values())
+
+    def read_class_row(self, row, record, new_classes):
         class_name = record.get("class", "")
         section_name = record.get("section", "")
         if not class_name:
-            error(SHEET_CLASSES, row, "Class", "Class is required.")
+            self.error(SHEET_CLASSES, row, "Class", "Class is required.")
         if not section_name:
-            error(SHEET_CLASSES, row, "Section", "Section is required.")
+            self.error(SHEET_CLASSES, row, "Section", "Section is required.")
         if not class_name or not section_name:
-            continue
+            return
         if len(class_name) > 100 or len(section_name) > 100:
-            error(SHEET_CLASSES, row, "", "Class and Section names are limited to 100 characters.")
-            continue
+            self.error(SHEET_CLASSES, row, "",
+                       "Class and Section names are limited to 100 characters.")
+            return
         class_key, section_key = name_key(class_name), name_key(section_name)
-        if (class_key, section_key) in allowed_sections:
-            warn(SHEET_CLASSES, row, "", "This Class and Section is listed twice.")
-            continue
-        existing_class = context.classes.get(class_key)
-        if existing_class is not None and (
-            existing_class.archived_at is not None
-            or getattr(
-                context.sections.get((existing_class.pk, section_key)), "archived_at", None
-            )
-            is not None
-        ):
+        if (class_key, section_key) in self.allowed_sections:
+            self.warn(SHEET_CLASSES, row, "", "This Class and Section is listed twice.")
+            return
+        existing_class = self.context.classes.get(class_key)
+        if existing_class is not None and self.is_archived_pair(existing_class, section_key):
             # No cell values in any problem message (Security Gate 4B): the row number says where.
-            error(SHEET_CLASSES, row, "",
-                  "This Class and Section is archived. Restore it first or use another.")
-            continue
+            self.error(SHEET_CLASSES, row, "",
+                       "This Class and Section is archived. Restore it first or use another.")
+            return
         if existing_class is None:
             new_classes.setdefault(class_key, class_name)
-            plan.sections.append((class_key, section_name))
-        elif (existing_class.pk, section_key) not in context.sections:
-            plan.sections.append((class_key, section_name))
-        allowed_sections[(class_key, section_key)] = (class_name, section_name)
-    plan.classes = list(new_classes.values())
+            self.plan.sections.append((class_key, section_name))
+        elif (existing_class.pk, section_key) not in self.context.sections:
+            self.plan.sections.append((class_key, section_name))
+        self.allowed_sections[(class_key, section_key)] = (class_name, section_name)
 
-    def resolve_section(class_name, section_name):
+    def is_archived_pair(self, existing_class, section_key):
+        section = self.context.sections.get((existing_class.pk, section_key))
+        return (
+            existing_class.archived_at is not None
+            or getattr(section, "archived_at", None) is not None
+        )
+
+    def resolve_section(self, class_name, section_name):
         """'existing' Section, ('new', class key, section key) or None."""
         class_key, section_key = name_key(class_name), name_key(section_name)
-        existing_class = context.classes.get(class_key)
+        existing_class = self.context.classes.get(class_key)
         if existing_class is not None:
-            existing = context.sections.get((existing_class.pk, section_key))
+            existing = self.context.sections.get((existing_class.pk, section_key))
             if existing is not None:
                 return existing
-        if (class_key, section_key) in allowed_sections:
+        if (class_key, section_key) in self.allowed_sections:
             return ("new", class_key, section_key)
         return None
 
-    guardians = {}  # identity -> index into plan.guardians
-    file_admission_numbers = {}
-    file_roll_numbers = {}
-    file_identities = {}
-    file_names = {}
+    # Students sheet: one row at a time.
 
-    for row, record in sheets.get(SHEET_STUDENTS, []):
-        ok = True
-        full_name = record.get("full_name", "")
+    def check_full_name(self, row, full_name):
         if not full_name:
-            error(SHEET_STUDENTS, row, "Full name", "Full name is required.")
-            ok = False
-        elif len(full_name) > 255:
-            error(SHEET_STUDENTS, row, "Full name", "Full name is longer than 255 characters.")
-            ok = False
-        elif not full_name.isascii() or not full_name.isprintable():
-            error(SHEET_STUDENTS, row, "Full name", "Enter the name in English (Latin letters) only.")
-            ok = False
+            self.error(SHEET_STUDENTS, row, "Full name", "Full name is required.")
+            return False
+        if len(full_name) > 255:
+            self.error(SHEET_STUDENTS, row, "Full name", "Full name is longer than 255 characters.")
+            return False
+        if not full_name.isascii() or not full_name.isprintable():
+            self.error(SHEET_STUDENTS, row, "Full name",
+                       "Enter the name in English (Latin letters) only.")
+            return False
+        return True
 
-        date_of_birth = None
-        if record.get("date_of_birth"):
-            try:
-                date_of_birth = parse_date(record["date_of_birth"])
-            except ValueError:
-                error(SHEET_STUDENTS, row, "Date of birth",
-                      "Use a date cell, YYYY-MM-DD or DD/MM/YYYY.")
-                ok = False
-            else:
-                if date_of_birth > business_today():
-                    error(SHEET_STUDENTS, row, "Date of birth",
-                          "Date of birth cannot be in the future.")
-                    ok = False
+    def check_date_of_birth(self, row, text):
+        """(date or None, ok). A date in the future is still returned, with ok False."""
+        if not text:
+            return None, True
+        try:
+            date_of_birth = parse_date(text)
+        except ValueError:
+            self.error(SHEET_STUDENTS, row, "Date of birth",
+                       "Use a date cell, YYYY-MM-DD or DD/MM/YYYY.")
+            return None, False
+        if date_of_birth > business_today():
+            self.error(SHEET_STUDENTS, row, "Date of birth",
+                       "Date of birth cannot be in the future.")
+            return date_of_birth, False
+        return date_of_birth, True
 
+    def check_admission_number(self, row, record):
+        """(admission number or None, ok). A number that passes is remembered for the file."""
         admission_number = normalize_admission_number(record.get("admission_number"))
-        if admission_number is not None:
-            try:
-                ADMISSION_NUMBER_VALIDATOR(admission_number)
-            except ValidationError:
-                error(SHEET_STUDENTS, row, "Admission number",
-                      "Use letters, digits, slash, dot, underscore or hyphen (up to 30).")
-                ok = False
-            else:
-                key = admission_number.upper()
-                if key in context.admission_numbers:
-                    error(SHEET_STUDENTS, row, "Admission number",
-                          "Another Student already has this admission number.")
-                    ok = False
-                elif key in file_admission_numbers:
-                    error(SHEET_STUDENTS, row, "Admission number",
-                          f"Same admission number as row {file_admission_numbers[key]}.")
-                    ok = False
-                else:
-                    file_admission_numbers[key] = row
+        if admission_number is None:
+            return None, True
+        try:
+            ADMISSION_NUMBER_VALIDATOR(admission_number)
+        except ValidationError:
+            self.error(SHEET_STUDENTS, row, "Admission number",
+                       "Use letters, digits, slash, dot, underscore or hyphen (up to 30).")
+            return admission_number, False
+        key = admission_number.upper()
+        if key in self.context.admission_numbers:
+            self.error(SHEET_STUDENTS, row, "Admission number",
+                       "Another Student already has this admission number.")
+            return admission_number, False
+        if key in self.file_admission_numbers:
+            self.error(SHEET_STUDENTS, row, "Admission number",
+                       f"Same admission number as row {self.file_admission_numbers[key]}.")
+            return admission_number, False
+        self.file_admission_numbers[key] = row
+        return admission_number, True
 
-        section = None
+    def check_placement(self, row, record):
+        """(Section, ('new', class key, section key) or None, ok)."""
         class_name, section_name = record.get("class", ""), record.get("section", "")
         if not class_name or not section_name:
-            error(SHEET_STUDENTS, row, "Class" if not class_name else "Section",
-                  "Class and Section are required.")
-            ok = False
-        else:
-            section = resolve_section(class_name, section_name)
-            if section is None:
-                error(SHEET_STUDENTS, row, "Section",
-                      "This Class and Section does not exist. Create it first or list it on "
-                      "the Classes sheet.")
-                ok = False
-            elif getattr(section, "archived_at", None) is not None:
-                error(SHEET_STUDENTS, row, "Section",
-                      "This Class and Section is archived. Restore it first or use another.")
-                ok = False
+            self.error(SHEET_STUDENTS, row, "Class" if not class_name else "Section",
+                       "Class and Section are required.")
+            return None, False
+        section = self.resolve_section(class_name, section_name)
+        if section is None:
+            self.error(SHEET_STUDENTS, row, "Section",
+                       "This Class and Section does not exist. Create it first or list it on "
+                       "the Classes sheet.")
+            return None, False
+        if getattr(section, "archived_at", None) is not None:
+            self.error(SHEET_STUDENTS, row, "Section",
+                       "This Class and Section is archived. Restore it first or use another.")
+            return section, False
+        return section, True
 
-        roll_number = None
-        if record.get("roll_number"):
-            text = record["roll_number"]
-            if not text.isdigit() or not 1 <= int(text) <= ROLL_NUMBER_MAX:
-                error(SHEET_STUDENTS, row, "Roll number", "Roll number must be a positive "
-                      "whole number.")
-                ok = False
-            elif section is not None:
-                roll_number = int(text)
-                section_ref = section.pk if isinstance(section, Section) else section
-                taken = isinstance(section, Section) and (
-                    (section.pk, roll_number) in context.roll_numbers
-                )
-                if taken:
-                    error(SHEET_STUDENTS, row, "Roll number", "This roll number is already used "
-                          "in this Section for this Academic Year.")
-                    ok = False
-                elif (section_ref, roll_number) in file_roll_numbers:
-                    error(SHEET_STUDENTS, row, "Roll number", "Same roll number and Section as "
-                          f"row {file_roll_numbers[(section_ref, roll_number)]}.")
-                    ok = False
-                else:
-                    file_roll_numbers[(section_ref, roll_number)] = row
+    def check_roll_number(self, row, text, section):
+        """(roll number or None, ok). A number that passes is remembered for its Section."""
+        if not text:
+            return None, True
+        if not text.isdigit() or not 1 <= int(text) <= ROLL_NUMBER_MAX:
+            self.error(SHEET_STUDENTS, row, "Roll number", "Roll number must be a positive "
+                       "whole number.")
+            return None, False
+        if section is None:  # nothing to compare with
+            return None, True
+        roll_number = int(text)
+        return roll_number, self.claim_roll_number(row, section, roll_number)
 
+    def claim_roll_number(self, row, section, roll_number):
+        section_ref = section.pk if isinstance(section, Section) else section
+        taken = isinstance(section, Section) and (
+            (section.pk, roll_number) in self.context.roll_numbers
+        )
+        if taken:
+            self.error(SHEET_STUDENTS, row, "Roll number", "This roll number is already used "
+                       "in this Section for this Academic Year.")
+            return False
+        if (section_ref, roll_number) in self.file_roll_numbers:
+            self.error(SHEET_STUDENTS, row, "Roll number", "Same roll number and Section as "
+                       f"row {self.file_roll_numbers[(section_ref, roll_number)]}.")
+            return False
+        self.file_roll_numbers[(section_ref, roll_number)] = row
+        return True
+
+    def check_guardians(self, row, record):
+        """(links, ok) for Guardian 1 and Guardian 2."""
         links = []
         seen_here = set()
+        ok = True
         for number in (1, 2):
-            prefix = f"guardian{number}_"
-            values = {k: record.get(prefix + k, "") for k in ("name", "relationship", "phone",
-                                                                "email")}
-            label = f"Guardian {number}"
-            if not any(values.values()):
-                # A guardian is optional (Phase 1 lets a Student exist with none);
-                # once any of its cells is filled, name and relationship are required.
-                continue
-            guardian_ok = True
-            if not values["name"]:
-                error(SHEET_STUDENTS, row, f"{label} name", f"{label} name is required.")
-                guardian_ok = False
-            elif len(values["name"]) > 255:
-                error(SHEET_STUDENTS, row, f"{label} name", "Name is longer than 255 characters.")
-                guardian_ok = False
-            relationship = RELATIONSHIPS.get(values["relationship"].casefold())
-            if relationship is None:
-                error(SHEET_STUDENTS, row, f"{label} relationship",
-                      "Use Father, Mother, Guardian, Grandparent or Other.")
-                guardian_ok = False
-            phone = normalize_phone(values["phone"])
-            if phone is None:
-                error(SHEET_STUDENTS, row, f"{label} phone",
-                      "Phone number not recognised; use a 10-digit mobile or +country code.")
-                guardian_ok = False
-            email = values["email"]
-            if email:
-                try:
-                    EmailValidator()(email)
-                except ValidationError:
-                    error(SHEET_STUDENTS, row, f"{label} email", "Email address is not valid.")
-                    guardian_ok = False
-            if not guardian_ok:
-                ok = False
-                continue
+            link, guardian_ok = self.check_guardian(row, record, number, seen_here)
+            ok &= guardian_ok
+            if link is not None:
+                links.append(link)
+        return links, ok
 
-            key_name = name_key(values["name"])
-            if phone:
-                identity = ("phone", phone, key_name)
-            elif email:
-                identity = ("email", email.casefold(), key_name)
-            else:
-                identity = ("row", row, number)
-                warn(SHEET_STUDENTS, row, f"{label} phone",
-                     "No phone or email: this guardian cannot be matched to siblings or "
-                     "receive messages.")
-            if identity in seen_here:
-                error(SHEET_STUDENTS, row, f"{label} name",
-                      "The same guardian is listed twice for this student.")
+    def check_guardian(self, row, record, number, seen_here):
+        """(link or None, ok) for one guardian block of the row."""
+        prefix = f"guardian{number}_"
+        values = {k: record.get(prefix + k, "") for k in ("name", "relationship", "phone",
+                                                            "email")}
+        label = f"Guardian {number}"
+        if not any(values.values()):
+            # A guardian is optional (Phase 1 lets a Student exist with none);
+            # once any of its cells is filled, name and relationship are required.
+            return None, True
+        relationship, phone, valid = self.check_guardian_cells(row, label, values)
+        if not valid:
+            return None, False
+
+        key_name = name_key(values["name"])
+        identity = self.guardian_identity(row, number, label, values["email"], phone, key_name)
+        if identity in seen_here:
+            self.error(SHEET_STUDENTS, row, f"{label} name",
+                       "The same guardian is listed twice for this student.")
+            return None, False
+        seen_here.add(identity)
+        if identity not in self.guardians:
+            self.add_guardian(row, label, values, phone, key_name, identity)
+        return {"guardian": self.guardians[identity], "relationship": relationship.value}, True
+
+    def check_guardian_cells(self, row, label, values):
+        """(relationship, normalised phone, ok); every cell is checked, in order."""
+        ok = True
+        if not values["name"]:
+            self.error(SHEET_STUDENTS, row, f"{label} name", f"{label} name is required.")
+            ok = False
+        elif len(values["name"]) > 255:
+            self.error(SHEET_STUDENTS, row, f"{label} name", "Name is longer than 255 characters.")
+            ok = False
+        relationship = RELATIONSHIPS.get(values["relationship"].casefold())
+        if relationship is None:
+            self.error(SHEET_STUDENTS, row, f"{label} relationship",
+                       "Use Father, Mother, Guardian, Grandparent or Other.")
+            ok = False
+        phone = normalize_phone(values["phone"])
+        if phone is None:
+            self.error(SHEET_STUDENTS, row, f"{label} phone",
+                       "Phone number not recognised; use a 10-digit mobile or +country code.")
+            ok = False
+        if values["email"]:
+            try:
+                EmailValidator()(values["email"])
+            except ValidationError:
+                self.error(SHEET_STUDENTS, row, f"{label} email", "Email address is not valid.")
                 ok = False
-                continue
-            seen_here.add(identity)
-            if identity not in guardians:
-                existing = None
-                if phone:
-                    existing = context.guardians_by_identity.get((phone, key_name))
-                    if existing is None and phone in context.guardian_phones:
-                        warn(SHEET_STUDENTS, row, f"{label} phone",
-                             "This phone belongs to an existing guardian with a different "
-                             "name; a new guardian record will be created. Check before "
-                             "importing.")
-                guardians[identity] = len(plan.guardians)
-                plan.guardians.append({
-                    "full_name": values["name"],
-                    "phone": phone,
-                    "email": email,
-                    "existing_id": existing.pk if existing else None,
-                    "first_row": row,
-                })
-            links.append({"guardian": guardians[identity], "relationship": relationship.value})
+        return relationship, phone, ok
+
+    def guardian_identity(self, row, number, label, email, phone, key_name):
+        if phone:
+            return ("phone", phone, key_name)
+        if email:
+            return ("email", email.casefold(), key_name)
+        self.warn(SHEET_STUDENTS, row, f"{label} phone",
+                  "No phone or email: this guardian cannot be matched to siblings or "
+                  "receive messages.")
+        return ("row", row, number)
+
+    def add_guardian(self, row, label, values, phone, key_name, identity):
+        existing = None
+        if phone:
+            existing = self.context.guardians_by_identity.get((phone, key_name))
+            if existing is None and phone in self.context.guardian_phones:
+                self.warn(SHEET_STUDENTS, row, f"{label} phone",
+                          "This phone belongs to an existing guardian with a different "
+                          "name; a new guardian record will be created. Check before "
+                          "importing.")
+        self.guardians[identity] = len(self.plan.guardians)
+        self.plan.guardians.append({
+            "full_name": values["name"],
+            "phone": phone,
+            "email": values["email"],
+            "existing_id": existing.pk if existing else None,
+            "first_row": row,
+        })
+
+    def warn_about_duplicate_students(self, row, full_name, date_of_birth):
+        """Warn about a name (and date of birth) seen before, then remember this row's."""
+        if not full_name:
+            return
+        identity = (name_key(full_name), date_of_birth)
+        if date_of_birth and identity in self.context.student_identities:
+            self.warn(SHEET_STUDENTS, row, "Full name", "A Student with the same name and date "
+                      "of birth already exists. Check this is not a duplicate.")
+        if date_of_birth and identity in self.file_identities:
+            self.warn(SHEET_STUDENTS, row, "Full name", "Same name and date of birth as row "
+                      f"{self.file_identities[identity]}.")
+        elif name_key(full_name) in self.file_names:
+            self.warn(SHEET_STUDENTS, row, "Full name",
+                      f"Same name as row {self.file_names[name_key(full_name)]}.")
+        self.file_identities.setdefault(identity, row)
+        self.file_names.setdefault(name_key(full_name), row)
+
+    def check_student(self, row, record):
+        full_name = record.get("full_name", "")
+        ok = self.check_full_name(row, full_name)
+        date_of_birth, valid = self.check_date_of_birth(row, record.get("date_of_birth"))
+        ok &= valid
+        admission_number, valid = self.check_admission_number(row, record)
+        ok &= valid
+        section, valid = self.check_placement(row, record)
+        ok &= valid
+        roll_number, valid = self.check_roll_number(row, record.get("roll_number"), section)
+        ok &= valid
+        links, valid = self.check_guardians(row, record)
+        ok &= valid
 
         if ok and not links:
-            warn(SHEET_STUDENTS, row, "Guardian 1 name",
-                 "No guardian listed: this student will have no guardian, so no portal "
-                 "access or messages until one is added.")
-
-        if full_name:
-            identity = (name_key(full_name), date_of_birth)
-            if date_of_birth and identity in context.student_identities:
-                warn(SHEET_STUDENTS, row, "Full name", "A Student with the same name and date "
-                     "of birth already exists. Check this is not a duplicate.")
-            if date_of_birth and identity in file_identities:
-                warn(SHEET_STUDENTS, row, "Full name", "Same name and date of birth as row "
-                     f"{file_identities[identity]}.")
-            elif name_key(full_name) in file_names:
-                warn(SHEET_STUDENTS, row, "Full name",
-                     f"Same name as row {file_names[name_key(full_name)]}.")
-            file_identities.setdefault(identity, row)
-            file_names.setdefault(name_key(full_name), row)
-
+            self.warn(SHEET_STUDENTS, row, "Guardian 1 name",
+                      "No guardian listed: this student will have no guardian, so no portal "
+                      "access or messages until one is added.")
+        self.warn_about_duplicate_students(row, full_name, date_of_birth)
         if ok:
-            if isinstance(section, Section):
-                placement = str(section)
-            else:
-                placement = "{} - {} (new)".format(*allowed_sections[(section[1], section[2])])
-            plan.students.append({
+            self.plan.students.append({
                 "row": row,
-                "placement": placement,
+                "placement": self.placement_label(section),
                 "full_name": full_name,
                 "date_of_birth": date_of_birth,
                 "admission_number": admission_number,
@@ -609,9 +665,23 @@ def validate(sheets, academic_year, enrollment_start_date):
                 "links": links,
             })
 
+    def placement_label(self, section):
+        if isinstance(section, Section):
+            return str(section)
+        return "{} - {} (new)".format(*self.allowed_sections[(section[1], section[2])])
+
+
+def validate(sheets, academic_year, enrollment_start_date):
+    """Return (Plan, [Issue]) for parsed rows. Never writes."""
+    run = _Validation()
+    run.check_batch_dates(academic_year, enrollment_start_date)
+    run.context = _Context(academic_year)
+    run.read_classes(sheets.get(SHEET_CLASSES, []))
+    for row, record in sheets.get(SHEET_STUDENTS, []):
+        run.check_student(row, record)
     if not sheets.get(SHEET_STUDENTS):
-        error(SHEET_STUDENTS, None, "", "The Students sheet has no rows to import.")
-    return plan, issues
+        run.error(SHEET_STUDENTS, None, "", "The Students sheet has no rows to import.")
+    return run.plan, run.issues
 
 
 # --- Batches -----------------------------------------------------------------
