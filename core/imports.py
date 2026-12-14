@@ -341,7 +341,7 @@ class _Validation:
     """
 
     def __init__(self):
-        self.context = None
+        self.context = None  # loaded by validate() after the batch date checks
         self.plan = Plan()
         self.issues = []
         self.allowed_sections = {}  # (class key, section key) -> (class name, section name)
@@ -497,14 +497,14 @@ class _Validation:
         return section, True
 
     def check_roll_number(self, row, text, section):
-        """(roll number or None, ok). Without a resolved Section there is nothing to compare."""
+        """(roll number or None, ok). A number that passes is remembered for its Section."""
         if not text:
             return None, True
         if not text.isdigit() or not 1 <= int(text) <= ROLL_NUMBER_MAX:
             self.error(SHEET_STUDENTS, row, "Roll number", "Roll number must be a positive "
                        "whole number.")
             return None, False
-        if section is None:
+        if section is None:  # nothing to compare with
             return None, True
         roll_number = int(text)
         return roll_number, self.claim_roll_number(row, section, roll_number)
