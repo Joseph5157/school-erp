@@ -27,12 +27,14 @@ ALLOWED_INTERPOLATIONS = {
 }
 
 
-def unsafe_message(node):
+def unsafe_message(node, allowed=ALLOWED_INTERPOLATIONS):
     """Why a problem-message expression could carry a cell value, or None when it cannot.
 
     A message must be a fixed string, or an f-string whose every interpolation is in
     ALLOWED_INTERPOLATIONS (with no conversion or format spec). Anything else (concatenation,
     .format(), % formatting, a variable, a call) is refused, because it could carry a value.
+    `allowed` is only ever narrowed or replaced for the file-reading code (below), never widened
+    for the validation code.
     """
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         return None
@@ -44,10 +46,90 @@ def unsafe_message(node):
                 return f"unexpected f-string part {ast.dump(part)}"
             if part.conversion != -1 or part.format_spec is not None:
                 return "an interpolation with a conversion or format spec"
-            if ast.unparse(part.value) not in ALLOWED_INTERPOLATIONS:
+            if ast.unparse(part.value) not in allowed:
                 return f"interpolates {ast.unparse(part.value)!r}"
         return None
     return f"message is {type(node).__name__}, not a string constant or an allowlisted f-string"
+
+
+# `_read_sheet` (reading the file) builds its Issues directly. Today's messages interpolate only
+# the row limit, and its column is a fixed label, a LABELS entry or the column letter.
+READ_SHEET_MESSAGE_INTERPOLATIONS = {"limit"}
+READ_SHEET_COLUMN_INTERPOLATIONS = {"get_column_letter(index + 1)"}
+READ_SHEET_COLUMN_EXPRESSIONS = {"label", "LABELS[key]"}
+READ_SHEET_ISSUES = 6  # Issue(...) calls in _read_sheet today
+PROBLEM_CALLS = 34  # error()/warn() calls in the module today; a lost check must be noticed
+
+
+def _call_name(node):
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return ""
+
+
+def _calls_with_function(tree):
+    """Every Call in the module with the name of the function it sits in ('' at module level)."""
+    found = []
+
+    def visit(node, function):
+        if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
+            function = node.name
+        if isinstance(node, ast.Call):
+            found.append((node, function))
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    visit(tree, "")
+    return found
+
+
+def message_guard_findings(source):
+    """(error/warn calls checked, Issue calls in _read_sheet, problems) for a module's source.
+
+    Every call to error(...) or warn(...), written as a name or as an attribute such as
+    self.error(...), must pass exactly (sheet, row, column, message) by position, with a message
+    that unsafe_message accepts. An Issue(...) may only be built inside error/warn themselves, or
+    in _read_sheet, where the message and column are held to the narrow rules above.
+    """
+    problems = []
+    checked = read_sheet_issues = 0
+    for node, function in _calls_with_function(ast.parse(source)):
+        name = _call_name(node)
+        if name in ("error", "warn"):
+            checked += 1
+            if node.keywords or any(isinstance(a, ast.Starred) for a in node.args):
+                problems.append(f"line {node.lineno}: {name}() uses keyword or star arguments")
+            elif len(node.args) != 4:
+                problems.append(f"line {node.lineno}: {name}() has {len(node.args)} arguments")
+            else:
+                why = unsafe_message(node.args[3])
+                if why:
+                    problems.append(f"line {node.lineno}: {why}")
+        elif name == "Issue":
+            if function in ("error", "warn"):
+                continue
+            if function != "_read_sheet":
+                problems.append(f"line {node.lineno}: Issue() is built in {function or 'module'}()")
+                continue
+            read_sheet_issues += 1
+            if node.keywords or len(node.args) != 5 or any(
+                isinstance(a, ast.Starred) for a in node.args
+            ):
+                problems.append(f"line {node.lineno}: Issue() must take five plain arguments")
+                continue
+            why = unsafe_message(node.args[4], READ_SHEET_MESSAGE_INTERPOLATIONS)
+            if why:
+                problems.append(f"line {node.lineno}: {why}")
+            column = node.args[2]
+            if ast.unparse(column) in READ_SHEET_COLUMN_EXPRESSIONS:
+                continue
+            why = unsafe_message(column, READ_SHEET_COLUMN_INTERPOLATIONS)
+            if why:
+                problems.append(f"line {node.lineno}: column {why}")
+    return checked, read_sheet_issues, problems
 
 
 VIEW_BATCH = "core.view_importbatch"
@@ -160,21 +242,54 @@ class ImportBatchPermissionTests(ImportFixture):
                 self.assertNotIn(leak, message)
 
     def test_no_problem_message_can_interpolate_a_cell_value(self):
-        """Every error()/warn() message in validate() is fixed text plus row numbers only.
+        """Every error()/warn() message in the module is fixed text plus row numbers only.
 
         The leak tests above prove the paths we know of; this fails the moment anyone writes a
-        message that formats a cell value, a name or a header into stored problem text.
+        message that formats a cell value, a name or a header into stored problem text, however
+        the validation code is organised into functions or methods.
         """
-        tree = ast.parse(inspect.getsource(imports))
-        validate = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "validate")
-        checked = 0
-        for node in ast.walk(validate):
-            if not (isinstance(node, ast.Call) and getattr(node.func, "id", "") in ("error", "warn")):
-                continue
-            checked += 1
-            problem = unsafe_message(node.args[3])
-            self.assertIsNone(problem, f"line {node.lineno}: {problem}")
-        self.assertGreater(checked, 30)
+        checked, read_sheet_issues, problems = message_guard_findings(inspect.getsource(imports))
+        self.assertEqual(problems, [])
+        self.assertGreaterEqual(checked, PROBLEM_CALLS)
+        self.assertGreaterEqual(read_sheet_issues, READ_SHEET_ISSUES)
+
+    def test_the_call_guard_catches_calls_it_cannot_read(self):
+        def findings(body):
+            return message_guard_findings(body)[2]
+
+        clean = "def f():\n    error(S, row, 'Class', 'Class is required.')\n"
+        self.assertEqual(findings(clean), [])
+        self.assertEqual(message_guard_findings(clean)[0], 1)
+        bad = {
+            "a method with a cell value": "class V:\n    def f(self):\n"
+                                          "        self.warn(S, row, 'C', f'Bad {class_name}')",
+            "a keyword message": "def f():\n    error(S, row, 'C', message='x')",
+            "a missing message": "def f():\n    warn(S, row, 'C')",
+            "star arguments": "def f():\n    error(*args)",
+            "an Issue in validation code": "def f():\n    issues.append(Issue(S, 1, 'C', 'ERROR', 'x'))",
+            "an Issue at module level": "Issue(S, 1, 'C', 'ERROR', 'x')",
+            "an _read_sheet message with a value": "def _read_sheet():\n"
+                                                   "    Issue(S, 1, 'C', 'ERROR', f'Bad {cell}')",
+            "an _read_sheet column with a value": "def _read_sheet():\n"
+                                                  "    Issue(S, 1, title, 'ERROR', 'x')",
+            "an _read_sheet keyword": "def _read_sheet():\n"
+                                      "    Issue(S, 1, 'C', 'ERROR', message='x')",
+        }
+        for label, source in bad.items():
+            with self.subTest(label):
+                self.assertTrue(findings(source), source)
+        ok = {
+            "an Issue inside error": "def error(S, r, c, m):\n    issues.append(Issue(S, r, c, 'E', m))",
+            "an Issue inside a method named warn": "class V:\n    def warn(self, S, r, c, m):\n"
+                                                    "        self.issues.append(Issue(S, r, c, 'W', m))",
+            "a read-sheet row limit": "def _read_sheet():\n"
+                                      "    Issue(S, 1, LABELS[key], 'ERROR', f'At most {limit}')",
+            "a read-sheet column letter": "def _read_sheet():\n"
+                                          "    Issue(S, 1, f'Column {get_column_letter(index + 1)}', 'W', 'x')",
+        }
+        for label, source in ok.items():
+            with self.subTest(label):
+                self.assertEqual(findings(source), [], source)
 
     def test_the_message_guard_rejects_every_unsafe_form(self):
         unsafe = {
