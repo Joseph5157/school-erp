@@ -58,7 +58,7 @@ READ_SHEET_MESSAGE_INTERPOLATIONS = {"limit"}
 READ_SHEET_COLUMN_INTERPOLATIONS = {"get_column_letter(index + 1)"}
 READ_SHEET_COLUMN_EXPRESSIONS = {"label", "LABELS[key]"}
 READ_SHEET_ISSUES = 6  # Issue(...) calls in _read_sheet today
-PROBLEM_CALLS = 34  # error()/warn() calls in the module today; a lost check must be noticed
+PROBLEM_CALLS = 35  # error()/warn() calls in the module today; a lost check must be noticed
 
 
 def _call_name(node):

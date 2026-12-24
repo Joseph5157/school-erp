@@ -583,7 +583,12 @@ class _Validation:
             self.error(SHEET_STUDENTS, row, f"{label} phone",
                        "Phone number not recognised; use a 10-digit mobile or +country code.")
             ok = False
-        if values["email"]:
+        email_limit = Guardian._meta.get_field("email").max_length
+        if len(values["email"]) > email_limit:
+            self.error(SHEET_STUDENTS, row, f"{label} email",
+                       "Email is longer than 254 characters.")
+            ok = False
+        elif values["email"]:
             try:
                 EmailValidator()(values["email"])
             except ValidationError:

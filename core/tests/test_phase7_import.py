@@ -772,3 +772,24 @@ class ValidateBehaviourTests(ImportFixture):
                 ])
                 self.assertEqual((plan.classes, plan.sections, plan.guardians, plan.students),
                                  ([], [], [], []))
+
+
+class GuardianEmailLengthTests(ImportFixture):
+    """The column holds 254 characters; a longer address must fail the check, not the commit."""
+
+    def email_of(self, length):
+        domain = "@example.com"
+        return "a" * (length - len(domain)) + domain
+
+    def batch_with_email(self, email):
+        return self.batch_for(workbook([student_row("Asha", g1=("Ravi", "Father", "", email))]))
+
+    def test_254_characters_are_imported(self):
+        email = self.email_of(254)
+        imports.commit_batch(self.batch_with_email(email), user=self.admin)
+        self.assertEqual(Guardian.objects.get().email, email)
+
+    def test_255_characters_are_a_row_error(self):
+        batch = self.batch_with_email(self.email_of(255))
+        self.assertEqual(batch.status, ImportBatch.Status.REJECTED)
+        self.assertEqual(self.messages_of(batch), ["Email is longer than 254 characters."])
