@@ -6,7 +6,7 @@
 <form method="post" enctype="multipart/form-data" class="erp-form">
     {% csrf_token %}
     <p class="erp-note-text">Use the <a href="{% url 'core:import-template' %}">import template</a>. Checking the file creates an import batch for you to review. No Student, Guardian, Class or Section records are imported until you confirm the preview.</p>
-    <p class="erp-note-text">At most {{ max_students }} students per file. Split a larger school into several files. Guardians are matched to existing ones only by phone number and name. A guardian with an email but no phone number is shared only within one file and is never matched to an existing guardian, so keep brothers and sisters in the same file. A guardian with neither phone nor email is added separately for each student.</p>
+    <p class="erp-note-text">At most {{ max_students }} students per file. Split a larger school into several files. Guardians are matched to existing ones only by phone number and name. A guardian with an email but no phone number is shared only within one file (same email and name) and is never matched to an existing guardian, so keep brothers and sisters in the same file. A guardian with neither phone nor email is added separately for each student.</p>
     {% include "partials/_form_required_legend.html" %}
     {% include "partials/_form_error_summary.html" with form=form action_text="checking the file" only %}
     {% for field in form %}{% include "partials/_form_field.html" with field=field only %}{% endfor %}

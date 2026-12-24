@@ -29,7 +29,9 @@ import hashlib
 import io
 import re
 import zipfile
+import zlib
 from dataclasses import dataclass, field
+from xml.etree.ElementTree import ParseError
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import EmailValidator
@@ -250,8 +252,23 @@ def read_workbook(data):
         workbook.close()
 
 
+def _sheet_rows(worksheet):
+    """The sheet's rows. openpyxl parses them only now, so a damaged sheet fails here.
+
+    Only openpyxl's own errors are caught; an error in our code that uses a row is not.
+    """
+    try:
+        yield from worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS)
+    except (
+        ValueError, IndexError, ParseError,  # bad number, shared string, XML
+        zipfile.BadZipFile, zlib.error,  # damaged compressed data
+    ):
+        # The exception text can quote the file (Security Gate 4B): never pass it on.
+        raise ImportFileError("The workbook could not be read.") from None
+
+
 def _read_sheet(worksheet, sheet, columns, limit, issues):
-    rows = worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS)
+    rows = _sheet_rows(worksheet)
     header = next(rows, None)
     if header is None:
         issues.append(Issue(sheet, None, "", "ERROR", "The sheet is empty."))

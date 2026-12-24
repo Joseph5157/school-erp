@@ -2,6 +2,8 @@
 
 import datetime
 import io
+import zipfile
+import zlib
 from io import StringIO
 from unittest import mock
 
@@ -823,6 +825,8 @@ class RowLimitTests(ImportFixture):
             self.assertIn("never matched to an existing guardian", text)
             self.assertIn("neither phone nor email is added separately for each student", text)
             self.assertNotIn("always added as a new record", text)
+        self.assertIn("shared only within one file (same email and name) and is never",
+                      " ".join(page.content.decode().split()))
 
 
 class GuardianAcrossFilesTests(ImportFixture):
@@ -845,3 +849,83 @@ class GuardianAcrossFilesTests(ImportFixture):
     def test_a_guardian_with_no_phone_or_email_is_never_shared(self):
         self.import_files(("Ravi", "Father", "", ""))
         self.assertEqual(Guardian.objects.count(), 3)
+
+
+class DamagedSheetTests(ImportFixture):
+    """Sheets are parsed lazily, after the workbook opens: a damaged one must not be a 500."""
+
+    def damaged(self, edit):
+        source = zipfile.ZipFile(io.BytesIO(workbook([student_row("Asha", roll="7777")])))
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as target:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    changed = edit(data)
+                    self.assertNotEqual(changed, data)
+                    data = changed
+                target.writestr(name, data)
+        return output.getvalue()
+
+    def assert_refused(self, data):
+        response = self.upload(data)
+        self.assertEqual(response.status_code, 200)
+        self.assertFormError(response.context["form"], "file", "The workbook could not be read.")
+        self.assertFalse(ImportBatch.objects.exists())
+        self.assertNotIn("1" * 50, response.content.decode())
+
+    def test_a_number_cell_with_5000_digits(self):
+        self.assert_refused(self.damaged(lambda xml: xml.replace(
+            b"</row></sheetData>",
+            b'<c r="Z2" t="n"><v>' + b"1" * 5000 + b"</v></c></row></sheetData>")))
+
+    def test_sheet_xml_that_is_cut_off(self):
+        self.assert_refused(self.damaged(lambda xml: xml[: xml.index(b"</row>")]))
+
+    def test_a_shared_string_that_does_not_exist(self):
+        self.assert_refused(self.damaged(lambda xml: xml.replace(
+            b"</row></sheetData>",
+            b'<c r="Z2" t="s"><v>999</v></c></row></sheetData>')))
+
+    # Damage to the compressed bytes themselves. The sheet has to be large: a small one is read
+    # whole while the workbook opens, where every error was already caught.
+
+    def large_sheet_parts(self):
+        rows = [student_row(f"Student {n}", roll=str(n + 1)) for n in range(300)]
+        source = zipfile.ZipFile(io.BytesIO(workbook(rows)))
+        return [(name, source.read(name)) for name in source.namelist()]
+
+    def test_a_sheet_that_fails_its_checksum(self):
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as target:  # stored, so a byte can be changed
+            for name, data in self.large_sheet_parts():
+                target.writestr(name, data)
+                if name == "xl/worksheets/sheet1.xml":
+                    sheet = data
+        changed = sheet.replace(b"Student 299", b"Student 298")
+        self.assertNotEqual(changed, sheet)
+        self.assert_refused(output.getvalue().replace(sheet, changed))
+
+    def test_a_sheet_whose_compressed_data_is_invalid(self):
+        class Compressor:  # a good deflate block for most of the sheet, then an invalid one
+            data = b""
+
+            def compress(self, data):
+                self.data += data
+                return b""
+
+            def flush(self):
+                good = zlib.compressobj(wbits=-15)
+                return (good.compress(self.data[: len(self.data) * 9 // 10])
+                        + good.flush(zlib.Z_FULL_FLUSH) + b"\x07")
+
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
+            for name, data in self.large_sheet_parts():
+                if name == "xl/worksheets/sheet1.xml":
+                    with mock.patch("zipfile._get_compressor", lambda *args: Compressor()):
+                        target.writestr(name, data)
+                else:
+                    target.writestr(name, data)
+        self.assert_refused(output.getvalue())
+
