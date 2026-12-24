@@ -310,14 +310,22 @@ def plan_publication(term, section, include=()):
     return {"rows": rows, "selected": selected, "token": token}
 
 
+def lock_publications(term, students):
+    """Row-lock these Students' publications of a Term.
+
+    Shared with the Term remarks save, which later marks some of them stale:
+    one query means both take the rows in the same order and cannot deadlock.
+    """
+    list(TermPublication.objects.select_for_update().filter(term=term, student__in=students))
+
+
 def confirm_publication(*, term, section, include, token, actor):
     """Publish exactly the previewed selection, or nothing. Returns versions created."""
     if actor is None or not actor.has_perm("core.publish_termpublication"):
         raise ValidationError("Only an administrator can publish Term results.")
     with transaction.atomic():
         students = term.section_rosters([section])[section.pk]
-        list(TermPublication.objects.select_for_update().filter(
-            term=term, student__in=students))
+        lock_publications(term, students)
         plan = plan_publication(term, section, include)
         if plan["token"] != token:
             raise ValidationError(

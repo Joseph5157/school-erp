@@ -176,13 +176,15 @@ class StalenessTests(PublicationFixture, TestCase):
 
     def test_remark_change_and_removal_make_it_stale(self):
         url = reverse("core:term-remarks", args=[self.term1.pk])
-        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": "Changed."})
+        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": "Changed.",
+                               f"original_{self.asha.pk}": "Steady progress."})
         self.v1.refresh_from_db()
         self.assertEqual(self.v1.status, Status.STALE)
 
     def test_remark_removal_makes_it_stale(self):
         url = reverse("core:term-remarks", args=[self.term1.pk])
-        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": ""})
+        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": "",
+                               f"original_{self.asha.pk}": "Steady progress."})
         self.v1.refresh_from_db()
         self.assertEqual(self.v1.status, Status.STALE)
 
@@ -191,9 +193,24 @@ class StalenessTests(PublicationFixture, TestCase):
         url = reverse("core:term-remarks", args=[self.term1.pk])
         self.client.post(url, {"section": self.six_a.pk,
                                f"remark_{self.asha.pk}": "Steady progress.",
-                               f"remark_{self.bina.pk}": "New remark"})
+                               f"original_{self.asha.pk}": "Steady progress.",
+                               f"remark_{self.bina.pk}": "New remark",
+                               f"original_{self.bina.pk}": ""})
         bina_v1.refresh_from_db()
         self.assertEqual(bina_v1.status, Status.PUBLISHED)
+
+    def test_conflicting_or_skipped_remark_does_not_stale(self):
+        url = reverse("core:term-remarks", args=[self.term1.pk])
+        box, original = f"remark_{self.asha.pk}", f"original_{self.asha.pk}"
+        for data in (
+            {box: "Mine.", original: "Older."},  # conflict
+            {box: "", original: "Older."},  # conflict
+            {box: "Older.", original: "Older."},  # untouched on an old page
+            {original: "Steady progress."},  # field missing
+        ):
+            self.client.post(url, {"section": self.six_a.pk, **data})
+            self.v1.refresh_from_db()
+            self.assertEqual(self.v1.status, Status.PUBLISHED, data)
 
     def test_fingerprint_backstop_hides_silent_changes(self):
         StudentResult.objects.filter(pk=self.result.pk).update(score=Decimal("19"))

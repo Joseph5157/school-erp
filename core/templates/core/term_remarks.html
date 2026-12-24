@@ -14,6 +14,7 @@
 </form>
 {% if section %}
 <p class="text-muted">One optional remark per Student for this Term, shown on the Term report card. Remarks never affect marks or grades. Clear a box to remove a remark.</p>
+{% if conflict_count %}<div class="alert alert-warning" role="alert">{{ conflict_count }} remark{{ conflict_count|pluralize:" was,s were" }} not saved because the saved text changed after you opened this page. Any other changes were saved. Check the marked box{{ conflict_count|pluralize:"es" }} below, then save again.</div>{% endif %}
 <form method="post">
     {% csrf_token %}
     <input type="hidden" name="section" value="{{ section.pk }}">
@@ -22,14 +23,22 @@
     <table class="table align-middle">
         <thead><tr><th>Student</th><th>Remark</th><th>Last written by</th><th></th></tr></thead>
         <tbody>
-            {% for student, remark in rows %}
+            {% for row in rows %}{% with student=row.student remark=row.remark %}
             <tr>
                 <td>{{ student.full_name }}</td>
-                <td><textarea name="remark_{{ student.pk }}" rows="2" class="form-control">{{ remark.remark|default:"" }}</textarea></td>
+                <td>
+                    <input type="hidden" name="original_{{ student.pk }}" value="{{ row.original }}">
+                    <textarea name="remark_{{ student.pk }}" rows="2" class="form-control{% if row.conflict %} is-invalid{% endif %}"{% if row.conflict %} aria-invalid="true" aria-describedby="remark_error_{{ student.pk }}"{% endif %}>{{ row.text }}</textarea>
+                    {% if row.conflict %}<div class="small text-danger erp-row-error erp-remark-error" id="remark_error_{{ student.pk }}">
+                        {% if remark %}<div>Not saved. This remark changed after you opened this page. Saved now, by {{ remark.written_by }}:</div>
+                        <div class="text-break">{{ remark.remark|linebreaksbr }}</div>
+                        <div>Save again to replace it with what is in the box (an empty box removes it).</div>{% else %}<div>Not saved. The saved remark was removed after you opened this page. Save again to add what is in the box.</div>{% endif %}
+                    </div>{% endif %}
+                </td>
                 <td>{% if remark %}{{ remark.written_by }}{% endif %}</td>
                 <td><a href="{% if perms.core.view_studentresult %}{% url 'core:report-term-report-card' student.pk term.pk %}{% else %}{% url 'core:my-report-card' term.pk student.pk %}{% endif %}">Report card</a></td>
             </tr>
-            {% empty %}
+            {% endwith %}{% empty %}
             <tr><td colspan="4">No Students in this Section for this Term.</td></tr>
             {% endfor %}
         </tbody>

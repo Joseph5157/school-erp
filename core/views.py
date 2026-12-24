@@ -707,42 +707,92 @@ def term_remarks(request, pk):
     section_id = request.POST.get("section") or request.GET.get("section")
     section = None
     if section_id:
+        if not _is_id(section_id):
+            raise Http404
         section = get_object_or_404(sections, pk=section_id)
         if not can_write_term_remarks(request.user, term, section):
             raise PermissionDenied
-    students, remarks = [], {}
+    students, remarks, conflicts = [], {}, {}
     if section is not None:
         students = term.section_roster(section)
-        remarks = {
-            r.student_id: r
-            for r in TermRemark.objects.filter(term=term, student__in=students).select_related(
-                "written_by"
-            )
-        }
         if request.method == "POST":
-            with transaction.atomic():
-                for student in students:
-                    text = (request.POST.get(f"remark_{student.pk}") or "").strip()
-                    existing = remarks.get(student.pk)
-                    if text and (existing is None or existing.remark != text):
-                        TermRemark.objects.update_or_create(
-                            term=term,
-                            student=student,
-                            defaults={"remark": text, "written_by": request.user},
-                        )
-                        if existing is not None:
-                            publication.mark_stale_for_remark(term, student, actor=request.user)
-                    elif not text and existing is not None:
-                        publication.mark_stale_for_remark(term, student, actor=request.user)
-                        existing.delete()
-            messages.success(request, "Remarks saved.")
-            return redirect(f"{request.path}?section={section.pk}")
-    rows = [(student, remarks.get(student.pk)) for student in students]
+            remarks, conflicts = _save_term_remarks(request, term, students)
+            if not conflicts:
+                messages.success(request, "Remarks saved.")
+                return redirect(f"{request.path}?section={section.pk}")
+        else:
+            remarks = _saved_term_remarks(term, students)
+    rows = []
+    for student in students:
+        remark = remarks.get(student.pk)
+        saved = remark.remark if remark else ""
+        rows.append({
+            "student": student,
+            "remark": remark,
+            "original": saved,
+            "text": conflicts.get(student.pk, saved),
+            "conflict": student.pk in conflicts,
+        })
     return render(
         request,
         "core/term_remarks.html",
-        {"term": term, "sections": sections, "section": section, "rows": rows},
+        {"term": term, "sections": sections, "section": section, "rows": rows,
+         "conflict_count": len(conflicts)},
     )
+
+
+def _saved_term_remarks(term, students):
+    remarks = TermRemark.objects.filter(term=term, student__in=students)
+    return {r.student_id: r for r in remarks.select_related("written_by")}
+
+
+def _remark_text(value):
+    """Remark text as compared: a browser posts CRLF line endings."""
+    return value.replace("\r\n", "\n").replace("\r", "\n").strip()
+
+
+def _save_term_remarks(request, term, students):
+    """Save the rows this user changed, unless someone else changed them first.
+
+    Returns (saved remarks by Student pk, {Student pk: typed text not saved}).
+    """
+    conflicts = {}
+    with transaction.atomic():
+        # The Term row exists even when no remark does, so saves take turns.
+        # NO KEY: publishing can still insert rows that reference the Term.
+        AcademicTerm.objects.select_for_update(no_key=True).get(pk=term.pk)
+        publication.lock_publications(term, students)
+        remarks = _saved_term_remarks(term, students)
+        for student in students:
+            typed = request.POST.get(f"remark_{student.pk}")
+            if typed is None:
+                continue
+            original = request.POST.get(f"original_{student.pk}")
+            existing = remarks.get(student.pk)
+            text = _remark_text(typed)
+            saved = _remark_text(existing.remark) if existing else ""
+            if text == saved:
+                continue
+            if original is not None:
+                original = _remark_text(original)
+                if text == original:
+                    continue  # untouched by this user: keep the newer saved text
+            if saved != original and not (original is None and existing is None):
+                conflicts[student.pk] = typed
+            elif text:
+                TermRemark.objects.update_or_create(
+                    term=term,
+                    student=student,
+                    defaults={"remark": typed.strip(), "written_by": request.user},
+                )
+                if existing is not None:
+                    publication.mark_stale_for_remark(term, student, actor=request.user)
+            else:
+                publication.mark_stale_for_remark(term, student, actor=request.user)
+                existing.delete()
+        if conflicts:
+            remarks = _saved_term_remarks(term, students)
+    return remarks, conflicts
 
 
 # --- Phase 5 Gate 2: teacher home page (ADR 0011 D11) ---------------------
