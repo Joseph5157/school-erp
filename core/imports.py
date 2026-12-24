@@ -58,7 +58,8 @@ from core.models import (
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
 MAX_SHEETS = 10
-MAX_STUDENT_ROWS = 3000
+# The whole commit runs in one web request with a 30 s worker limit, at about 0.05 s per student.
+MAX_STUDENT_ROWS = 300
 MAX_CLASS_ROWS = 500
 MAX_COLUMNS = 40
 PENDING_LIFETIME = datetime.timedelta(hours=24)
@@ -281,7 +282,8 @@ def _read_sheet(worksheet, sheet, columns, limit, issues):
             continue
         if len(parsed) >= limit:
             issues.append(Issue(sheet, row_number, "", "ERROR",
-                                f"Too many rows; at most {limit} are allowed per import."))
+                                f"Too many rows; at most {limit} are allowed per import. "
+                                "Split the file into smaller files."))
             break
         record = {}
         for key, index in positions.items():
@@ -916,6 +918,7 @@ def template_workbook():
         "Everclass ERP bulk import",
         "",
         "Students sheet: one row per student. Required: Full name, Class, Section.",
+        f"At most {MAX_STUDENT_ROWS} students per file. Split a larger school into several files.",
         "Guardians are optional (up to two per student). If you fill in any cell for a "
         "guardian, that guardian's name and relationship are required.",
         "Classes sheet (optional): Class and Section pairs to create if they do not exist yet.",
@@ -925,7 +928,11 @@ def template_workbook():
         "Relationship: Father, Mother, Guardian, Grandparent or Other.",
         "Phone: 10-digit mobile number; it is saved as +91XXXXXXXXXX.",
         "Guardians with the same phone and name are shared between siblings and matched to "
-        "existing guardians. A guardian with only an email is always added as a new record.",
+        "existing guardians, including those from an earlier file.",
+        "A guardian with an email but no phone number is shared only between rows of the same "
+        "file (same email and name) and is never matched to an existing guardian, so keep "
+        "brothers and sisters in the same file.",
+        "A guardian with neither phone nor email is added separately for each student.",
         "Do not use formulas. Do not add example rows to the Students sheet.",
         "Choose the Academic Year and the enrollment start date when you upload.",
         "Nothing is saved until you review the preview and confirm.",

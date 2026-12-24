@@ -793,3 +793,55 @@ class GuardianEmailLengthTests(ImportFixture):
         batch = self.batch_with_email(self.email_of(255))
         self.assertEqual(batch.status, ImportBatch.Status.REJECTED)
         self.assertEqual(self.messages_of(batch), ["Email is longer than 254 characters."])
+
+
+class RowLimitTests(ImportFixture):
+    """The whole commit runs in one web request, so a file is limited to 300 students."""
+
+    def parse(self, count):
+        rows = [student_row(f"Student {n}") for n in range(count)]
+        sheets, issues = imports.read_workbook(workbook(rows))
+        return len(sheets["Students"]), [issue.message for issue in issues]
+
+    def test_300_rows_are_accepted(self):
+        self.assertEqual(self.parse(300), (300, []))
+
+    def test_301_rows_are_refused_and_the_message_says_to_split(self):
+        self.assertEqual(self.parse(301), (300, [
+            "Too many rows; at most 300 are allowed per import. "
+            "Split the file into smaller files."]))
+
+    def test_upload_page_and_template_state_the_limit_from_the_constant(self):
+        with mock.patch.object(imports, "MAX_STUDENT_ROWS", 123):
+            page = self.client.get(reverse("core:import-upload"))
+            book = openpyxl.load_workbook(io.BytesIO(imports.template_workbook()))
+        sheet = " ".join(str(row[0].value or "") for row in book["Instructions"].iter_rows())
+        for text in (" ".join(page.content.decode().split()), sheet):
+            self.assertIn("At most 123 students per file.", text)
+            self.assertIn("Split a larger school into several files.", text)
+            self.assertIn("keep brothers and sisters in the same file", text)
+            self.assertIn("never matched to an existing guardian", text)
+            self.assertIn("neither phone nor email is added separately for each student", text)
+            self.assertNotIn("always added as a new record", text)
+
+
+class GuardianAcrossFilesTests(ImportFixture):
+    """Pins what the instructions say about splitting a school into several files."""
+
+    def import_files(self, guardian):
+        for names in (("Asha", "Bina"), ("Chetan",)):
+            batch = self.batch_for(workbook([student_row(n, g1=guardian) for n in names]))
+            imports.commit_batch(batch, user=self.admin, warnings_reviewed=True)
+
+    def test_a_guardian_with_a_phone_is_reused_by_a_second_file(self):
+        self.import_files(("Ravi", "Father", "9876543210", ""))
+        self.assertEqual(Guardian.objects.count(), 1)
+
+    def test_an_email_only_guardian_is_shared_within_a_file_but_not_across_files(self):
+        self.import_files(("Ravi", "Father", "", "ravi@example.com"))
+        self.assertEqual(
+            sorted(g.student_links.count() for g in Guardian.objects.all()), [1, 2])
+
+    def test_a_guardian_with_no_phone_or_email_is_never_shared(self):
+        self.import_files(("Ravi", "Father", "", ""))
+        self.assertEqual(Guardian.objects.count(), 3)

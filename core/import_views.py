@@ -45,7 +45,10 @@ def import_upload(request):
                 return redirect("core:import-detail", pk=batch.pk)
     else:
         form = ImportUploadForm()
-    return render(request, "core/import_upload.html", {"form": form, "steps": progress_steps.import_steps()})
+    return render(request, "core/import_upload.html", {
+        "form": form, "steps": progress_steps.import_steps(),
+        "max_students": imports.MAX_STUDENT_ROWS,
+    })
 
 
 @administrator_required("core.view_importbatch")
