@@ -500,7 +500,9 @@ class _Validation:
         """(roll number or None, ok). A number that passes is remembered for its Section."""
         if not text:
             return None, True
-        if not text.isdigit() or not 1 <= int(text) <= ROLL_NUMBER_MAX:
+        # isdecimal(), not isdigit(): int() rejects "²". The length cap keeps int() from
+        # raising on thousands of digits.
+        if not text.isdecimal() or len(text) > 18 or not 1 <= int(text) <= ROLL_NUMBER_MAX:
             self.error(SHEET_STUDENTS, row, "Roll number", "Roll number must be a positive "
                        "whole number.")
             return None, False

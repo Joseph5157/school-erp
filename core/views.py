@@ -1920,7 +1920,7 @@ def my_subject_results(request, pk):
     duty = get_object_or_404(historical_teacher_assignments(request.user), pk=pk)
     terms = duty.offering.academic_year.terms.all()
     term_id = request.GET.get("term", "")
-    term = terms.filter(pk=term_id).first() if term_id.isdigit() else None
+    term = terms.filter(pk=term_id).first() if _is_id(term_id) else None
     assessments, rows = assessment_reports.subject_section_results(
         duty.offering, duty.section, term,
         date_range=(duty.start_date, duty.last_effective_date),
@@ -1979,7 +1979,7 @@ def my_assessments(request):
 
     selected_duty = None
     requested_duty = request.GET.get("duty", "")
-    if requested_duty.isdigit():
+    if _is_id(requested_duty):
         selected_duty = next((duty for duty in duties if duty.pk == int(requested_duty)), None)
     if selected_duty is None and duties:
         class_teacher_slots = {
@@ -2691,7 +2691,7 @@ def assignment_copy(request, pk):
     sources = AcademicYear.objects.exclude(pk=target.pk).order_by("-start_date")
     source_id = request.POST.get("source") or request.GET.get("source")
     source = None
-    if source_id and str(source_id).isdigit():
+    if source_id and _is_id(source_id):
         source = sources.filter(pk=source_id).first()
     if source is None and not source_id:
         source = sources.filter(start_date__lt=target.start_date).first()
@@ -3754,7 +3754,7 @@ def login_lockout_clear_confirm(request):
 
 
 def _include_ids(source):
-    return [value for value in source.getlist("include") if value.isdigit()]
+    return [value for value in source.getlist("include") if _is_id(value)]
 
 
 @administrator_required("core.view_termpublication")
@@ -3766,7 +3766,7 @@ def term_publication(request, pk):
     )
     source = request.POST if request.method == "POST" else request.GET
     section = None
-    if source.get("section", "").isdigit():
+    if _is_id(source.get("section", "")):
         section = sections.filter(pk=source["section"]).first()
     include = _include_ids(source)
     if request.method == "POST" and section is not None:
@@ -3972,7 +3972,7 @@ def _posted_decisions(request):
     return {
         key.removeprefix("decision_"): value
         for key, value in request.POST.items()
-        if key.startswith("decision_") and key.removeprefix("decision_").isdigit()
+        if key.startswith("decision_") and _is_id(key.removeprefix("decision_"))
     }
 
 

@@ -1,7 +1,5 @@
 """Subjects, Terms and subject offerings views (ADR 0009 Phase 4 Gate 1). Administrators only."""
 
-import re
-
 from django.contrib import messages
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
@@ -10,6 +8,7 @@ from django.urls import reverse
 from django.views.decorators.http import require_POST
 
 from core.authorization import administrator_required
+from core.charts import natural_key
 from core.forms import AcademicTermForm, OfferedSubjectsLookupForm, SubjectForm, SubjectOfferingForm
 from core.models import AcademicSubjectOffering, AcademicTerm, AcademicYear, ClassGrade, Subject
 
@@ -82,11 +81,6 @@ def term_update(request, pk):
     )
 
 
-def _grade_sort_key(name):
-    """Sort "Grade 2" before "Grade 10"."""
-    return [int(part) if part.isdigit() else part.lower() for part in re.split(r"(\d+)", name)]
-
-
 def _offering_groups(academic_year):
     """The year's offerings, one group per Class/Grade, each in report card position order."""
     offerings = (
@@ -101,7 +95,7 @@ def _offering_groups(academic_year):
             offering.class_grade_id, {"grade": offering.class_grade, "offerings": []}
         )
         group["offerings"].append(offering)
-    return sorted(groups.values(), key=lambda group: _grade_sort_key(group["grade"].name))
+    return sorted(groups.values(), key=lambda group: natural_key(group["grade"].name))
 
 
 def _offerings_url(academic_year_id, class_grade_id):
