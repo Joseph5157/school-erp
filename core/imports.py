@@ -29,9 +29,7 @@ import hashlib
 import io
 import re
 import zipfile
-import zlib
 from dataclasses import dataclass, field
-from xml.etree.ElementTree import ParseError
 
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import EmailValidator
@@ -259,10 +257,7 @@ def _sheet_rows(worksheet):
     """
     try:
         yield from worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS)
-    except (
-        ValueError, IndexError, ParseError,  # bad number, shared string, XML
-        zipfile.BadZipFile, zlib.error,  # damaged compressed data
-    ):
+    except Exception:  # openpyxl raises many types for damaged files
         # The exception text can quote the file (Security Gate 4B): never pass it on.
         raise ImportFileError("The workbook could not be read.") from None
 

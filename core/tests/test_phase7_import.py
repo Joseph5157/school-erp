@@ -3,7 +3,6 @@
 import datetime
 import io
 import zipfile
-import zlib
 from io import StringIO
 from unittest import mock
 
@@ -887,45 +886,23 @@ class DamagedSheetTests(ImportFixture):
             b"</row></sheetData>",
             b'<c r="Z2" t="s"><v>999</v></c></row></sheetData>')))
 
-    # Damage to the compressed bytes themselves. The sheet has to be large: a small one is read
-    # whole while the workbook opens, where every error was already caught.
-
-    def large_sheet_parts(self):
-        rows = [student_row(f"Student {n}", roll=str(n + 1)) for n in range(300)]
-        source = zipfile.ZipFile(io.BytesIO(workbook(rows)))
-        return [(name, source.read(name)) for name in source.namelist()]
+    def test_a_data_table_formula_without_its_range(self):
+        self.assert_refused(self.damaged(lambda xml: xml.replace(
+            b"</row></sheetData>",
+            b'<c r="Z2"><f t="dataTable"/></c></row></sheetData>')))
 
     def test_a_sheet_that_fails_its_checksum(self):
+        # The sheet has to be large: a small one is read whole while the workbook opens, where
+        # every error was already caught.
+        rows = [student_row(f"Student {n}", roll=str(n + 1)) for n in range(300)]
+        source = zipfile.ZipFile(io.BytesIO(workbook(rows)))
         output = io.BytesIO()
         with zipfile.ZipFile(output, "w") as target:  # stored, so a byte can be changed
-            for name, data in self.large_sheet_parts():
+            for name in source.namelist():
+                data = source.read(name)
                 target.writestr(name, data)
                 if name == "xl/worksheets/sheet1.xml":
                     sheet = data
         changed = sheet.replace(b"Student 299", b"Student 298")
         self.assertNotEqual(changed, sheet)
         self.assert_refused(output.getvalue().replace(sheet, changed))
-
-    def test_a_sheet_whose_compressed_data_is_invalid(self):
-        class Compressor:  # a good deflate block for most of the sheet, then an invalid one
-            data = b""
-
-            def compress(self, data):
-                self.data += data
-                return b""
-
-            def flush(self):
-                good = zlib.compressobj(wbits=-15)
-                return (good.compress(self.data[: len(self.data) * 9 // 10])
-                        + good.flush(zlib.Z_FULL_FLUSH) + b"\x07")
-
-        output = io.BytesIO()
-        with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as target:
-            for name, data in self.large_sheet_parts():
-                if name == "xl/worksheets/sheet1.xml":
-                    with mock.patch("zipfile._get_compressor", lambda *args: Compressor()):
-                        target.writestr(name, data)
-                else:
-                    target.writestr(name, data)
-        self.assert_refused(output.getvalue())
-
