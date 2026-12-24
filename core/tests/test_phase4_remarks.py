@@ -292,6 +292,9 @@ class TermRemarkLostUpdateTests(Phase4Fixture, TestCase):
 
         term_lock = first('FROM "core_academicterm"', "FOR NO KEY UPDATE")
         publication_lock = first('FROM "core_termpublication"', "FOR UPDATE")
+        # Only publication rows: the default ordering also joins the Term, and
+        # locking it from publishing would deadlock with the Term lock above.
+        self.assertTrue(sql[publication_lock].endswith('FOR UPDATE OF "core_termpublication"'))
         self.assertLess(term_lock, publication_lock)
         self.assertLess(publication_lock, first('FROM "core_termremark"'))
 

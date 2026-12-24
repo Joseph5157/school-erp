@@ -315,8 +315,11 @@ def lock_publications(term, students):
 
     Shared with the Term remarks save, which later marks some of them stale:
     one query means both take the rows in the same order and cannot deadlock.
+    `of=("self",)` matters: the default ordering joins Student, Term and year,
+    and locking those too would make publishing wait on a save's Term lock.
     """
-    list(TermPublication.objects.select_for_update().filter(term=term, student__in=students))
+    list(TermPublication.objects.select_for_update(of=("self",)).filter(
+        term=term, student__in=students))
 
 
 def confirm_publication(*, term, section, include, token, actor):
