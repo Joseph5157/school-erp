@@ -758,9 +758,7 @@ def _save_term_remarks(request, term, students):
     """
     conflicts = {}
     with transaction.atomic():
-        # The Term row exists even when no remark does, so saves take turns.
-        # NO KEY: publishing can still insert rows that reference the Term.
-        AcademicTerm.objects.select_for_update(no_key=True).get(pk=term.pk)
+        # Before reading: other saves and publishing wait here.
         publication.lock_publications(term, students)
         remarks = _saved_term_remarks(term, students)
         for student in students:

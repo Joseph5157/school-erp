@@ -6,6 +6,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import SecurityEvent
@@ -41,6 +42,27 @@ class PublicationFixture(BoundaryFixture):
         return publication.confirm_publication(term=self.term1, section=self.six_a,
                                                include=include, token=plan["token"],
                                                actor=self.admin)
+
+    def assert_publish_locks_before_reading_remarks(self):
+        """Term, then publication rows only, then the remarks (same order as a remark save)."""
+        token = self.plan()["token"]
+        with CaptureQueriesContext(connection) as queries:
+            publication.confirm_publication(term=self.term1, section=self.six_a, include=(),
+                                            token=token, actor=self.admin)
+        sql = [q["sql"] for q in queries.captured_queries]
+
+        def first(*parts):
+            found = (i for i, q in enumerate(sql) if all(part in q for part in parts))
+            return next(found, None)
+
+        term_lock = first('FROM "core_academicterm"', "FOR NO KEY UPDATE")
+        rows_lock = first('FROM "core_termpublication"', "FOR UPDATE")
+        remark_read = first('FROM "core_termremark"')
+        self.assertIsNotNone(term_lock, "the Term is not locked")
+        self.assertLess(term_lock, rows_lock)
+        self.assertTrue(sql[rows_lock].endswith('FOR UPDATE OF "core_termpublication"'),
+                        sql[rows_lock])
+        self.assertLess(rows_lock, remark_read)
 
     def cards(self):
         url = reverse("portal:report-cards", args=[self.asha_grant.public_id])
@@ -86,6 +108,16 @@ class PreviewAndConfirmTests(PublicationFixture, TestCase):
                                             token=plan["token"], actor=self.admin)
         self.assertEqual(TermPublication.objects.count(), 2)
         self.assertEqual({row["action"] for row in self.plan()["rows"]}, {publication.SKIP_ALREADY})
+
+    def test_first_publication_locks_the_term(self):
+        # No publication row exists yet, so only the Term lock holds off a remark edit.
+        self.assertFalse(TermPublication.objects.exists())
+        self.assert_publish_locks_before_reading_remarks()
+
+    def test_republication_locks_in_the_same_order(self):
+        self.publish()
+        TermRemark.objects.filter(pk=self.remark.pk).update(remark="Changed.")
+        self.assert_publish_locks_before_reading_remarks()
 
     def test_stale_token_writes_nothing(self):
         token = self.plan()["token"]

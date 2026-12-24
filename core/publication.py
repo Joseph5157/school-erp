@@ -30,6 +30,7 @@ from accounts.models import SecurityEvent
 from core import notification_producers
 from core.models import (
     AcademicEnrollment,
+    AcademicTerm,
     Assessment,
     StudentResult,
     TermPublication,
@@ -311,13 +312,16 @@ def plan_publication(term, section, include=()):
 
 
 def lock_publications(term, students):
-    """Row-lock these Students' publications of a Term.
+    """Lock the Term, then these Students' publications of it. Call inside a transaction.
 
-    Shared with the Term remarks save, which later marks some of them stale:
-    one query means both take the rows in the same order and cannot deadlock.
-    `of=("self",)` matters: the default ordering joins Student, Term and year,
-    and locking those too would make publishing wait on a save's Term lock.
+    Shared by publishing and the Term remarks save, so they take turns and
+    lock in one order. The Term row is there even before anything has been
+    published, when there is no publication row to lock. NO KEY: rows that
+    reference the Term (audit events, for one) can still be inserted.
+    `of=("self",)`: the default ordering joins Student, Term and year, and only
+    the publication rows are meant to be locked here.
     """
+    AcademicTerm.objects.select_for_update(no_key=True).get(pk=term.pk)
     list(TermPublication.objects.select_for_update(of=("self",)).filter(
         term=term, student__in=students))
 

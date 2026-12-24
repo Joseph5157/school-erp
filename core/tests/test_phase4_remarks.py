@@ -208,7 +208,9 @@ class TermRemarkLostUpdateTests(Phase4Fixture, TestCase):
         self.assertNotContains(page, "Remarks saved.")
         self.assertContains(page, ">My own words.</textarea>")
         self.assertContains(page, "Saved now, by admin:")
-        self.assertContains(page, "Admin says &quot;&lt;well done&gt;&quot;.")
+        self.assertContains(  # the visible copy, not the hidden original_ value
+            page, '<div class="text-break">Admin says &quot;&lt;well done&gt;&quot;.</div>'
+        )
         self.assertNotContains(page, "<well done>")
         error_id = f"remark_error_{self.bina.pk}"
         self.assertContains(page, f'aria-invalid="true" aria-describedby="{error_id}"')
