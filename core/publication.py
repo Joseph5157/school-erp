@@ -30,6 +30,7 @@ from accounts.models import SecurityEvent
 from core import notification_producers
 from core.models import (
     AcademicEnrollment,
+    AcademicTerm,
     Assessment,
     StudentResult,
     TermPublication,
@@ -310,14 +311,28 @@ def plan_publication(term, section, include=()):
     return {"rows": rows, "selected": selected, "token": token}
 
 
+def lock_publications(term, students):
+    """Lock the Term, then these Students' publications of it. Call inside a transaction.
+
+    Shared by publishing and the Term remarks save, so they take turns and
+    lock in one order. The Term row is there even before anything has been
+    published, when there is no publication row to lock. NO KEY: rows that
+    reference the Term (audit events, for one) can still be inserted.
+    `of=("self",)`: the default ordering joins Student, Term and year, and only
+    the publication rows are meant to be locked here.
+    """
+    AcademicTerm.objects.select_for_update(no_key=True).get(pk=term.pk)
+    list(TermPublication.objects.select_for_update(of=("self",)).filter(
+        term=term, student__in=students))
+
+
 def confirm_publication(*, term, section, include, token, actor):
     """Publish exactly the previewed selection, or nothing. Returns versions created."""
     if actor is None or not actor.has_perm("core.publish_termpublication"):
         raise ValidationError("Only an administrator can publish Term results.")
     with transaction.atomic():
         students = term.section_rosters([section])[section.pk]
-        list(TermPublication.objects.select_for_update().filter(
-            term=term, student__in=students))
+        lock_publications(term, students)
         plan = plan_publication(term, section, include)
         if plan["token"] != token:
             raise ValidationError(

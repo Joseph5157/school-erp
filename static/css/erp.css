@@ -1037,6 +1037,8 @@ body.has-tabbar .erp-messages {
   list-style: none;
 }
 .erp-field.is-invalid :where(input, select, textarea) { border-color: var(--erp-crit); }
+/* Term remarks scroll sideways on a phone; keep the row message inside the visible part. */
+@media (max-width: 575.98px) { .erp-remark-error { max-width: 13rem; } }
 .erp-form-errors {
   margin-bottom: var(--erp-space-4);
   padding: var(--erp-space-3) var(--erp-space-4);

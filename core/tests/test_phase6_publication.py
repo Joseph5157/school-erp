@@ -6,6 +6,7 @@ from decimal import Decimal
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
 from django.test import TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from accounts.models import SecurityEvent
@@ -41,6 +42,27 @@ class PublicationFixture(BoundaryFixture):
         return publication.confirm_publication(term=self.term1, section=self.six_a,
                                                include=include, token=plan["token"],
                                                actor=self.admin)
+
+    def assert_publish_locks_before_reading_remarks(self):
+        """Term, then publication rows only, then the remarks (same order as a remark save)."""
+        token = self.plan()["token"]
+        with CaptureQueriesContext(connection) as queries:
+            publication.confirm_publication(term=self.term1, section=self.six_a, include=(),
+                                            token=token, actor=self.admin)
+        sql = [q["sql"] for q in queries.captured_queries]
+
+        def first(*parts):
+            found = (i for i, q in enumerate(sql) if all(part in q for part in parts))
+            return next(found, None)
+
+        term_lock = first('FROM "core_academicterm"', "FOR NO KEY UPDATE")
+        rows_lock = first('FROM "core_termpublication"', "FOR UPDATE")
+        remark_read = first('FROM "core_termremark"')
+        self.assertIsNotNone(term_lock, "the Term is not locked")
+        self.assertLess(term_lock, rows_lock)
+        self.assertTrue(sql[rows_lock].endswith('FOR UPDATE OF "core_termpublication"'),
+                        sql[rows_lock])
+        self.assertLess(rows_lock, remark_read)
 
     def cards(self):
         url = reverse("portal:report-cards", args=[self.asha_grant.public_id])
@@ -86,6 +108,16 @@ class PreviewAndConfirmTests(PublicationFixture, TestCase):
                                             token=plan["token"], actor=self.admin)
         self.assertEqual(TermPublication.objects.count(), 2)
         self.assertEqual({row["action"] for row in self.plan()["rows"]}, {publication.SKIP_ALREADY})
+
+    def test_first_publication_locks_the_term(self):
+        # No publication row exists yet, so only the Term lock holds off a remark edit.
+        self.assertFalse(TermPublication.objects.exists())
+        self.assert_publish_locks_before_reading_remarks()
+
+    def test_republication_locks_in_the_same_order(self):
+        self.publish()
+        TermRemark.objects.filter(pk=self.remark.pk).update(remark="Changed.")
+        self.assert_publish_locks_before_reading_remarks()
 
     def test_stale_token_writes_nothing(self):
         token = self.plan()["token"]
@@ -176,13 +208,15 @@ class StalenessTests(PublicationFixture, TestCase):
 
     def test_remark_change_and_removal_make_it_stale(self):
         url = reverse("core:term-remarks", args=[self.term1.pk])
-        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": "Changed."})
+        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": "Changed.",
+                               f"original_{self.asha.pk}": "Steady progress."})
         self.v1.refresh_from_db()
         self.assertEqual(self.v1.status, Status.STALE)
 
     def test_remark_removal_makes_it_stale(self):
         url = reverse("core:term-remarks", args=[self.term1.pk])
-        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": ""})
+        self.client.post(url, {"section": self.six_a.pk, f"remark_{self.asha.pk}": "",
+                               f"original_{self.asha.pk}": "Steady progress."})
         self.v1.refresh_from_db()
         self.assertEqual(self.v1.status, Status.STALE)
 
@@ -191,9 +225,24 @@ class StalenessTests(PublicationFixture, TestCase):
         url = reverse("core:term-remarks", args=[self.term1.pk])
         self.client.post(url, {"section": self.six_a.pk,
                                f"remark_{self.asha.pk}": "Steady progress.",
-                               f"remark_{self.bina.pk}": "New remark"})
+                               f"original_{self.asha.pk}": "Steady progress.",
+                               f"remark_{self.bina.pk}": "New remark",
+                               f"original_{self.bina.pk}": ""})
         bina_v1.refresh_from_db()
         self.assertEqual(bina_v1.status, Status.PUBLISHED)
+
+    def test_conflicting_or_skipped_remark_does_not_stale(self):
+        url = reverse("core:term-remarks", args=[self.term1.pk])
+        box, original = f"remark_{self.asha.pk}", f"original_{self.asha.pk}"
+        for data in (
+            {box: "Mine.", original: "Older."},  # conflict
+            {box: "", original: "Older."},  # conflict
+            {box: "Older.", original: "Older."},  # untouched on an old page
+            {original: "Steady progress."},  # field missing
+        ):
+            self.client.post(url, {"section": self.six_a.pk, **data})
+            self.v1.refresh_from_db()
+            self.assertEqual(self.v1.status, Status.PUBLISHED, data)
 
     def test_fingerprint_backstop_hides_silent_changes(self):
         StudentResult.objects.filter(pk=self.result.pk).update(score=Decimal("19"))
