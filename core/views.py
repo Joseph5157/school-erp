@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, F, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -4804,8 +4804,11 @@ REGISTER_COLUMNS = (
 )
 
 
-@administrator_required("core.view_attendanceregister")
-def attendance_register_list(request):
+def _add_roster_counts(registers):
+    """Set roster_count, marked_count and unmarked_count on the registers of one page.
+
+    Only for the rows shown: these counts are slow to work out for every register of a year.
+    """
     # The roster is the register's date-effective enrollments, exactly as
     # AttendanceRegister.eligible_enrollments() defines it; marked counts only entries on it.
     roster = AcademicEnrollment.objects.filter(
@@ -4824,19 +4827,32 @@ def attendance_register_list(request):
         Q(academic_enrollment__end_date__isnull=True)
         | Q(academic_enrollment__end_date__gte=OuterRef("date"))
     )
+    counts = {
+        pk: (roster_count, marked_count)
+        for pk, roster_count, marked_count in AttendanceRegister.objects.filter(
+            pk__in=[register.pk for register in registers]
+        ).annotate(
+            roster_count=Coalesce(
+                Subquery(roster.order_by().values("section_id").annotate(n=Count("pk")).values("n")[:1]),
+                0,
+            ),
+            marked_count=Coalesce(
+                Subquery(marked.order_by().values("register_id").annotate(n=Count("pk")).values("n")[:1]),
+                0,
+            ),
+        ).values_list("pk", "roster_count", "marked_count")
+    }
+    for register in registers:
+        # A register deleted since the page was read has no counts left.
+        register.roster_count, register.marked_count = counts.get(register.pk, (0, 0))
+        register.unmarked_count = register.roster_count - register.marked_count
+
+
+@administrator_required("core.view_attendanceregister")
+def attendance_register_list(request):
     registers = AttendanceRegister.objects.select_related(
         "academic_year", "class_grade", "section__class_grade"
-    ).annotate(
-        entry_count=Count("entries"),
-        roster_count=Coalesce(
-            Subquery(roster.order_by().values("section_id").annotate(n=Count("pk")).values("n")[:1]),
-            0,
-        ),
-        marked_count=Coalesce(
-            Subquery(marked.order_by().values("register_id").annotate(n=Count("pk")).values("n")[:1]),
-            0,
-        ),
-    ).annotate(unmarked_count=F("roster_count") - F("marked_count"))
+    ).annotate(entry_count=Count("entries"))
     form = AttendanceRegisterFilterForm(request.GET or None)
     filters_applied = False
     if form.is_valid():
@@ -4875,6 +4891,7 @@ def attendance_register_list(request):
             for value, label in AttendanceStatus.choices
         ]
     table = build_table(request, registers, REGISTER_COLUMNS, "-date")
+    _add_roster_counts(table.page)
     return render(
         request,
         "core/attendance_register_list.html",

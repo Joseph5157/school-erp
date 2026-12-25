@@ -7,6 +7,7 @@ these tests pin what each card says, the roster counts, and the status and today
 import re
 from datetime import date
 from html import unescape
+from unittest import mock
 
 from django.db import connection
 from django.test import TestCase
@@ -14,6 +15,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from core.models import AcademicEnrollment, AttendanceRegister, AttendanceStatus, business_today
+from core.tables import build_table
 from core.tests.phase4_fixtures import Phase4Fixture
 
 
@@ -126,6 +128,24 @@ class CardContentTests(RegisterCardFixture, TestCase):
         with CaptureQueriesContext(connection) as many:
             self.client.get(self.url)
         self.assertEqual(len(many), len(few))
+
+    def test_roster_is_counted_only_for_the_registers_on_the_page(self):
+        """Counting every register's roster took seconds once a school year had filled up."""
+        _, enrollment = self.make_student("One")
+        first = self.register(date(2026, 7, 6), marked=[enrollment])
+        self.register(date(2026, 7, 7))
+        with mock.patch.object(build_table, "__defaults__", (1,)):  # one register a page
+            with CaptureQueriesContext(connection) as queries:
+                page = self.client.get(self.url, {"page": 2}).context["registers"]
+        self.assertEqual([r.pk for r in page], [first.pk])
+        self.assertEqual(page[0].roster_count, first.eligible_enrollments().count())
+        self.assertEqual(page[0].marked_count, 1)
+        roster_queries = [
+            q["sql"] for q in queries
+            if "core_attendanceregister" in q["sql"] and "core_academicenrollment" in q["sql"]
+        ]
+        self.assertEqual(len(roster_queries), 1)
+        self.assertIn(f'"core_attendanceregister"."id" IN ({first.pk})', roster_queries[0])
 
 
 class FilterTests(RegisterCardFixture, TestCase):
