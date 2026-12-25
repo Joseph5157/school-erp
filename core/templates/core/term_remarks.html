@@ -28,7 +28,7 @@
                 <td>{{ student.full_name }}</td>
                 <td>
                     <input type="hidden" name="original_{{ student.pk }}" value="{{ row.original }}">
-                    <textarea name="remark_{{ student.pk }}" rows="2" class="form-control{% if row.conflict %} is-invalid{% endif %}"{% if row.conflict %} aria-invalid="true" aria-describedby="remark_error_{{ student.pk }}"{% endif %}>{{ row.text }}</textarea>
+                    <textarea name="remark_{{ student.pk }}" rows="2" aria-label="Remark for {{ student.full_name }}" class="form-control{% if row.conflict %} is-invalid{% endif %}"{% if row.conflict %} aria-invalid="true" aria-describedby="remark_error_{{ student.pk }}"{% endif %}>{{ row.text }}</textarea>
                     {% if row.conflict %}<div class="small text-danger erp-row-error erp-remark-error" id="remark_error_{{ student.pk }}">
                         {% if remark %}<div>Not saved. This remark changed after you opened this page. Saved now, by {{ remark.written_by }}:</div>
                         <div class="text-break">{{ remark.remark|linebreaksbr }}</div>

@@ -14,7 +14,7 @@ from core.academic_years import current_academic_year
 from core.authorization import administrator_required
 from core.forms import TeacherCreateForm, TeacherDeactivateForm, TeacherUsernameForm
 from core.models import School
-from core.tables import Column, build_table, parse_choice
+from core.tables import Column, build_table, parse_choice, search_text
 
 PERMISSION = "accounts.manage_teacher_accounts"
 STATUS_CHOICES = [("active", "Active"), ("inactive", "Inactive")]
@@ -59,7 +59,7 @@ def get_teacher_or_404(pk):
 
 @administrator_required(PERMISSION)
 def teacher_list(request):
-    query = request.GET.get("q", "").strip()
+    query = search_text(request)
     status = parse_choice(request, "status", STATUS_CHOICES)
     teachers = teacher_accounts.teacher_queryset()
     if query:
