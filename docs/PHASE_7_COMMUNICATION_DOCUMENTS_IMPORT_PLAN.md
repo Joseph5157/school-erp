@@ -82,7 +82,7 @@ Scope chosen by the owner:
 - Attendance summary: per section and date range inside one academic year; counts only submitted, eligible entries (the Phase 2 rule). Shown on screen and issued as a PDF with a serial number.
 - School settings gained address, affiliation number and principal's name for the letterhead. A logo is not included yet: the app has no image library or persistent media storage.
 - Permission: `issue_document` and `view_issueddocument` for School Administrators (migration 0066). Teachers and guardians have no office document access.
-- Deploy: WeasyPrint needs the Pango text libraries on the server (Linux: `libpango-1.0-0`, `libpangoft2-1.0-0`, `libharfbuzz0b`; no font packages are needed because the fonts are bundled). On Windows development machines install MSYS2 and `pacman -S mingw-w64-x86_64-pango`; the engine finds `C:\msys64\mingw64\bin` itself.
+- Deploy: WeasyPrint needs the Pango text libraries on the server (Linux: `libpango-1.0-0`, `libpangoft2-1.0-0`, `libharfbuzz0b`, `libharfbuzz-subset0`; no font packages are needed because the fonts are bundled). On Windows development machines install MSYS2 and `pacman -S mingw-w64-x86_64-pango`; the engine finds `C:\msys64\mingw64\bin` itself.
 - Still open: Transfer Certificate (waiting for the school's format), a letterhead logo, and dues-cleared checks (Fees).
 
 ---

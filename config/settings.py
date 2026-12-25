@@ -336,6 +336,8 @@ LOGGING = {
         # Replaces Django's defaults (console only under DEBUG, mail_admins
         # for everything) so records just propagate to the root console.
         "django": {"handlers": [], "level": "INFO", "propagate": True},
+        # WeasyPrint logs every step of every PDF at INFO; keep only its warnings and errors.
+        "weasyprint": {"level": "WARNING"},
         # Unhandled exceptions (500s); propagates to the console as well.
         # Telegram first: its 3 s timeout must not wait behind SMTP's 10 s EMAIL_TIMEOUT.
         "django.request": {

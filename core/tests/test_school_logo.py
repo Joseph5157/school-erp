@@ -4,6 +4,7 @@ import hashlib
 import threading
 from datetime import timedelta
 from io import BytesIO
+from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
@@ -45,8 +46,14 @@ class NormalizeTests(SimpleTestCase):
     def test_other_formats_are_refused(self):
         for fmt in ("GIF", "BMP", "WEBP"):
             with self.subTest(fmt=fmt):
-                with self.assertRaisesMessage(ValidationError, "Only PNG and JPEG"):
+                with self.assertRaisesMessage(ValidationError, "not a readable PNG or JPEG"):
                     school_logo.normalize(image_bytes(fmt))
+
+    def test_only_the_png_and_jpeg_decoders_see_an_upload(self):
+        with mock.patch("core.school_logo.Image.open", wraps=Image.open) as opened:
+            with self.assertRaises(ValidationError):
+                school_logo.normalize(image_bytes("GIF"))
+        self.assertEqual(set(opened.call_args.kwargs["formats"]), {"PNG", "JPEG"})
 
     def test_svg_is_refused(self):
         svg = b'<svg xmlns="http://www.w3.org/2000/svg" width="10" height="10"></svg>'
@@ -351,7 +358,7 @@ class LogoViewTests(LogoFixture, TestCase):
         cases = {
             "svg": (b"<svg xmlns='http://www.w3.org/2000/svg'/>", "logo.svg",
                     "not a readable"),
-            "gif": (image_bytes("GIF"), "logo.gif", "Only PNG and JPEG"),
+            "gif": (image_bytes("GIF"), "logo.gif", "not a readable"),
             "junk": (b"junk", "logo.png", "not a readable"),
             "big": (b"x" * (512 * 1024 + 1), "logo.png", "larger than 512 KB"),
             "dims": (image_bytes("PNG", size=(2001, 5)), "logo.png", "limit is 2000"),
