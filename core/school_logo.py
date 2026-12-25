@@ -32,7 +32,8 @@ _TRUNCATION_LOCK = threading.Lock()
 def _decode(data):
     """Open and fully decode `data`, enforcing format and dimension limits."""
     try:
-        image = Image.open(BytesIO(data))
+        # Only these two decoders ever see the upload, not every format Pillow supports.
+        image = Image.open(BytesIO(data), formats=ACCEPTED_FORMATS)
         if image.format not in ACCEPTED_FORMATS:
             raise ValidationError("Only PNG and JPEG images are accepted.")
         width, height = image.size

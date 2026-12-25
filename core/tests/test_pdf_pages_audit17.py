@@ -5,6 +5,7 @@ inspected: rows stay whole, the overall total prints once, every page names the
 document and its serial with "Page X of Y", and the PDF carries tags.
 """
 
+import logging
 import re
 import zlib
 
@@ -138,6 +139,12 @@ class EveryPageIsIdentifiedTests(SimpleTestCase):
         self.assertIn("Test School", pages[0])
         for text in pages[1:]:
             self.assertNotIn("Test School", text)
+
+
+class RenderLogTests(SimpleTestCase):
+    def test_a_pdf_does_not_log_every_rendering_step(self):
+        with self.assertNoLogs(level=logging.INFO):
+            render_pdf("documents/report_card.html", _report_card(rows=3))
 
 
 class TaggedPdfTests(SimpleTestCase):
