@@ -101,9 +101,9 @@ jobs:
         with:
           python-version: "3.13"
           cache: pip
-      # WeasyPrint (PDF documents) needs Pango at import time.
+      # WeasyPrint (PDF documents) needs Pango at import time, and HarfBuzz-Subset to embed fonts.
       - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libpango-1.0-0 libpangoft2-1.0-0 libharfbuzz-subset0
       - run: pip install -r requirements.txt
       - run: python manage.py check
       - name: Migrations are up to date
