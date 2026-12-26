@@ -65,6 +65,11 @@ def parse_choice(request, name, choices):
     return value if value in {choice for choice, _ in choices} else ""
 
 
+def search_text(request):
+    """The search box value. PostgreSQL refuses NUL characters, so they are dropped."""
+    return request.GET.get("q", "").replace("\x00", "").strip()
+
+
 def _query(params, **extra):
     data = {**params, **{k: v for k, v in extra.items() if v not in (None, "")}}
     return "?" + urlencode(data)

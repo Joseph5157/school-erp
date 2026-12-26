@@ -191,6 +191,24 @@ class RuleTests(FeeCase):
             FeeStructureLine.objects.filter(pk=second.pk).update(due_date=date(2026, 6, 20))
         self.charge(structure, instalment_name="Term 2", due_date=date(2026, 9, 10))
 
+    def test_a_due_date_must_fall_in_the_academic_year(self):
+        structure = self.draft()
+        for outside in (date(1999, 1, 1), date(2026, 5, 31), date(2027, 5, 1)):
+            with self.subTest(due_date=outside):
+                with self.assertRaisesMessage(ValidationError, "01 Jun 2026 to 30 Apr 2027"):
+                    self.charge(structure, due_date=outside)
+        self.charge(structure, instalment_name="First day", due_date=self.year.start_date)
+        self.charge(structure, instalment_name="Last day", due_date=self.year.end_date)
+        self.assertEqual(structure.lines.count(), 2)
+
+    def test_a_draft_holding_a_date_outside_the_year_cannot_be_activated(self):
+        structure = self.draft()
+        FeeStructureLine.objects.create(
+            structure=structure, head=self.head, instalment_name="Old",
+            due_date=date(1999, 1, 1), amount=Decimal("10.00"))
+        with self.assertRaisesMessage(ValidationError, "Old is due on 01 Jan 1999"):
+            services.activate(structure.pk, self.admin)
+
     def test_head_names_are_unique_whatever_the_capitals(self):
         with self.assertRaises(IntegrityError), transaction.atomic():
             FeeHead.objects.create(name="TUITION")
@@ -325,6 +343,15 @@ class PageTests(FeeCase):
             "amount": "1"})
         self.assertContains(response, "already in that instalment")
         self.assertEqual(structure.lines.count(), 1)
+
+    def test_a_due_date_outside_the_year_shows_a_message_on_the_form(self):
+        self.client.force_login(self.admin)
+        structure = self.draft()
+        response = self.client.post(reverse("fees:line-add", args=[structure.pk]), {
+            "head": self.head.pk, "instalment_name": "Term 1", "due_date": "1999-01-01",
+            "amount": "1"})
+        self.assertContains(response, "outside the academic year")
+        self.assertEqual(structure.lines.count(), 0)
 
     def test_an_archived_class_is_not_offered(self):
         ClassGrade.objects.filter(pk=self.grade.pk).update(

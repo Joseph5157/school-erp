@@ -28,7 +28,7 @@ class FeeStructureLineForm(forms.ModelForm):
         widgets = {"due_date": forms.DateInput(attrs={"type": "date"})}
         help_texts = {
             "instalment_name": "For example Term 1 or April.",
-            "due_date": "All charges in one instalment share this date.",
+            "due_date": "Within the academic year. All charges in one instalment share this date.",
         }
 
     def __init__(self, *args, **kwargs):

@@ -102,6 +102,21 @@ class SearchLandmarkTests(PeopleListBase, TestCase):
                 self.assertIn(SEARCH_HINTS, field)
 
 
+class SearchTextTests(PeopleListBase, TestCase):
+    def test_a_null_character_in_a_search_is_dropped_not_an_error(self):
+        student, _ = self.make_student("Asha Rao")
+        guardian_add = reverse("core:student-guardian-add", args=[student.pk])
+        for url in (
+            reverse("core:applicant-list"), reverse("core:student-list"),
+            reverse("core:guardian-list"), reverse("core:teacher-list"),
+            reverse("core:announcement-list"), guardian_add,
+        ):
+            with self.subTest(url=url):
+                self.assertEqual(self.administrator.get(url, {"q": "As\x00ha"}).status_code, 200)
+        response = self.administrator.get(reverse("core:student-list"), {"q": "As\x00ha"})
+        self.assertContains(response, "Asha Rao")
+
+
 class QueueReturnTests(AlertFixture, TestCase):
     """SF-06: Mark as sent and Dismiss return to the queue page they came from."""
 
