@@ -58,7 +58,8 @@ from core.models import (
 MAX_FILE_BYTES = 2 * 1024 * 1024
 MAX_UNCOMPRESSED_BYTES = 40 * 1024 * 1024
 MAX_SHEETS = 10
-MAX_STUDENT_ROWS = 3000
+# The whole commit runs in one web request with a 30 s worker limit, at about 0.05 s per student.
+MAX_STUDENT_ROWS = 300
 MAX_CLASS_ROWS = 500
 MAX_COLUMNS = 40
 PENDING_LIFETIME = datetime.timedelta(hours=24)
@@ -249,8 +250,20 @@ def read_workbook(data):
         workbook.close()
 
 
+def _sheet_rows(worksheet):
+    """The sheet's rows. openpyxl parses them only now, so a damaged sheet fails here.
+
+    Only openpyxl's own errors are caught; an error in our code that uses a row is not.
+    """
+    try:
+        yield from worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS)
+    except Exception:  # openpyxl raises many types for damaged files
+        # The exception text can quote the file (Security Gate 4B): never pass it on.
+        raise ImportFileError("The workbook could not be read.") from None
+
+
 def _read_sheet(worksheet, sheet, columns, limit, issues):
-    rows = worksheet.iter_rows(values_only=True, max_col=MAX_COLUMNS)
+    rows = _sheet_rows(worksheet)
     header = next(rows, None)
     if header is None:
         issues.append(Issue(sheet, None, "", "ERROR", "The sheet is empty."))
@@ -281,7 +294,8 @@ def _read_sheet(worksheet, sheet, columns, limit, issues):
             continue
         if len(parsed) >= limit:
             issues.append(Issue(sheet, row_number, "", "ERROR",
-                                f"Too many rows; at most {limit} are allowed per import."))
+                                f"Too many rows; at most {limit} are allowed per import. "
+                                "Split the file into smaller files."))
             break
         record = {}
         for key, index in positions.items():
@@ -500,7 +514,9 @@ class _Validation:
         """(roll number or None, ok). A number that passes is remembered for its Section."""
         if not text:
             return None, True
-        if not text.isdigit() or not 1 <= int(text) <= ROLL_NUMBER_MAX:
+        # isdecimal(), not isdigit(): int() rejects "²". The length cap keeps int() from
+        # raising on thousands of digits.
+        if not text.isdecimal() or len(text) > 18 or not 1 <= int(text) <= ROLL_NUMBER_MAX:
             self.error(SHEET_STUDENTS, row, "Roll number", "Roll number must be a positive "
                        "whole number.")
             return None, False
@@ -581,7 +597,12 @@ class _Validation:
             self.error(SHEET_STUDENTS, row, f"{label} phone",
                        "Phone number not recognised; use a 10-digit mobile or +country code.")
             ok = False
-        if values["email"]:
+        email_limit = Guardian._meta.get_field("email").max_length
+        if len(values["email"]) > email_limit:
+            self.error(SHEET_STUDENTS, row, f"{label} email",
+                       "Email is longer than 254 characters.")
+            ok = False
+        elif values["email"]:
             try:
                 EmailValidator()(values["email"])
             except ValidationError:
@@ -909,6 +930,7 @@ def template_workbook():
         "Everclass ERP bulk import",
         "",
         "Students sheet: one row per student. Required: Full name, Class, Section.",
+        f"At most {MAX_STUDENT_ROWS} students per file. Split a larger school into several files.",
         "Guardians are optional (up to two per student). If you fill in any cell for a "
         "guardian, that guardian's name and relationship are required.",
         "Classes sheet (optional): Class and Section pairs to create if they do not exist yet.",
@@ -918,7 +940,11 @@ def template_workbook():
         "Relationship: Father, Mother, Guardian, Grandparent or Other.",
         "Phone: 10-digit mobile number; it is saved as +91XXXXXXXXXX.",
         "Guardians with the same phone and name are shared between siblings and matched to "
-        "existing guardians. A guardian with only an email is always added as a new record.",
+        "existing guardians, including those from an earlier file.",
+        "A guardian with an email but no phone number is shared only between rows of the same "
+        "file (same email and name) and is never matched to an existing guardian, so keep "
+        "brothers and sisters in the same file.",
+        "A guardian with neither phone nor email is added separately for each student.",
         "Do not use formulas. Do not add example rows to the Students sheet.",
         "Choose the Academic Year and the enrollment start date when you upload.",
         "Nothing is saved until you review the preview and confirm.",

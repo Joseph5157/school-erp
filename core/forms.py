@@ -1287,7 +1287,8 @@ class AttendanceRegisterForm(forms.ModelForm):
         for name in cls.PREFILL_FIELDS:
             raw = query.get(name, "")
             # isdigit() is also true for characters int() rejects, such as "²"; ASCII only.
-            if (raw.isascii() and raw.isdigit()
+            # The length cap keeps int() from raising on thousands of digits.
+            if (raw.isascii() and raw.isdigit() and len(raw) <= 18
                     and choices[name].queryset.filter(pk=int(raw)).exists()):
                 initial[name] = int(raw)
         try:

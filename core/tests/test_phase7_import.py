@@ -2,6 +2,7 @@
 
 import datetime
 import io
+import zipfile
 from io import StringIO
 from unittest import mock
 
@@ -772,3 +773,136 @@ class ValidateBehaviourTests(ImportFixture):
                 ])
                 self.assertEqual((plan.classes, plan.sections, plan.guardians, plan.students),
                                  ([], [], [], []))
+
+
+class GuardianEmailLengthTests(ImportFixture):
+    """The column holds 254 characters; a longer address must fail the check, not the commit."""
+
+    def email_of(self, length):
+        domain = "@example.com"
+        return "a" * (length - len(domain)) + domain
+
+    def batch_with_email(self, email):
+        return self.batch_for(workbook([student_row("Asha", g1=("Ravi", "Father", "", email))]))
+
+    def test_254_characters_are_imported(self):
+        email = self.email_of(254)
+        imports.commit_batch(self.batch_with_email(email), user=self.admin)
+        self.assertEqual(Guardian.objects.get().email, email)
+
+    def test_255_characters_are_a_row_error(self):
+        batch = self.batch_with_email(self.email_of(255))
+        self.assertEqual(batch.status, ImportBatch.Status.REJECTED)
+        self.assertEqual(self.messages_of(batch), ["Email is longer than 254 characters."])
+
+
+class RowLimitTests(ImportFixture):
+    """The whole commit runs in one web request, so a file is limited to 300 students."""
+
+    def parse(self, count):
+        rows = [student_row(f"Student {n}") for n in range(count)]
+        sheets, issues = imports.read_workbook(workbook(rows))
+        return len(sheets["Students"]), [issue.message for issue in issues]
+
+    def test_300_rows_are_accepted(self):
+        self.assertEqual(self.parse(300), (300, []))
+
+    def test_301_rows_are_refused_and_the_message_says_to_split(self):
+        self.assertEqual(self.parse(301), (300, [
+            "Too many rows; at most 300 are allowed per import. "
+            "Split the file into smaller files."]))
+
+    def test_upload_page_and_template_state_the_limit_from_the_constant(self):
+        with mock.patch.object(imports, "MAX_STUDENT_ROWS", 123):
+            page = self.client.get(reverse("core:import-upload"))
+            book = openpyxl.load_workbook(io.BytesIO(imports.template_workbook()))
+        sheet = " ".join(str(row[0].value or "") for row in book["Instructions"].iter_rows())
+        for text in (" ".join(page.content.decode().split()), sheet):
+            self.assertIn("At most 123 students per file.", text)
+            self.assertIn("Split a larger school into several files.", text)
+            self.assertIn("keep brothers and sisters in the same file", text)
+            self.assertIn("never matched to an existing guardian", text)
+            self.assertIn("neither phone nor email is added separately for each student", text)
+            self.assertNotIn("always added as a new record", text)
+        self.assertIn("shared only within one file (same email and name) and is never",
+                      " ".join(page.content.decode().split()))
+
+
+class GuardianAcrossFilesTests(ImportFixture):
+    """Pins what the instructions say about splitting a school into several files."""
+
+    def import_files(self, guardian):
+        for names in (("Asha", "Bina"), ("Chetan",)):
+            batch = self.batch_for(workbook([student_row(n, g1=guardian) for n in names]))
+            imports.commit_batch(batch, user=self.admin, warnings_reviewed=True)
+
+    def test_a_guardian_with_a_phone_is_reused_by_a_second_file(self):
+        self.import_files(("Ravi", "Father", "9876543210", ""))
+        self.assertEqual(Guardian.objects.count(), 1)
+
+    def test_an_email_only_guardian_is_shared_within_a_file_but_not_across_files(self):
+        self.import_files(("Ravi", "Father", "", "ravi@example.com"))
+        self.assertEqual(
+            sorted(g.student_links.count() for g in Guardian.objects.all()), [1, 2])
+
+    def test_a_guardian_with_no_phone_or_email_is_never_shared(self):
+        self.import_files(("Ravi", "Father", "", ""))
+        self.assertEqual(Guardian.objects.count(), 3)
+
+
+class DamagedSheetTests(ImportFixture):
+    """Sheets are parsed lazily, after the workbook opens: a damaged one must not be a 500."""
+
+    def damaged(self, edit):
+        source = zipfile.ZipFile(io.BytesIO(workbook([student_row("Asha", roll="7777")])))
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as target:
+            for name in source.namelist():
+                data = source.read(name)
+                if name == "xl/worksheets/sheet1.xml":
+                    changed = edit(data)
+                    self.assertNotEqual(changed, data)
+                    data = changed
+                target.writestr(name, data)
+        return output.getvalue()
+
+    def assert_refused(self, data):
+        response = self.upload(data)
+        self.assertEqual(response.status_code, 200)
+        self.assertFormError(response.context["form"], "file", "The workbook could not be read.")
+        self.assertFalse(ImportBatch.objects.exists())
+        self.assertNotIn("1" * 50, response.content.decode())
+
+    def test_a_number_cell_with_5000_digits(self):
+        self.assert_refused(self.damaged(lambda xml: xml.replace(
+            b"</row></sheetData>",
+            b'<c r="Z2" t="n"><v>' + b"1" * 5000 + b"</v></c></row></sheetData>")))
+
+    def test_sheet_xml_that_is_cut_off(self):
+        self.assert_refused(self.damaged(lambda xml: xml[: xml.index(b"</row>")]))
+
+    def test_a_shared_string_that_does_not_exist(self):
+        self.assert_refused(self.damaged(lambda xml: xml.replace(
+            b"</row></sheetData>",
+            b'<c r="Z2" t="s"><v>999</v></c></row></sheetData>')))
+
+    def test_a_data_table_formula_without_its_range(self):
+        self.assert_refused(self.damaged(lambda xml: xml.replace(
+            b"</row></sheetData>",
+            b'<c r="Z2"><f t="dataTable"/></c></row></sheetData>')))
+
+    def test_a_sheet_that_fails_its_checksum(self):
+        # The sheet has to be large: a small one is read whole while the workbook opens, where
+        # every error was already caught.
+        rows = [student_row(f"Student {n}", roll=str(n + 1)) for n in range(300)]
+        source = zipfile.ZipFile(io.BytesIO(workbook(rows)))
+        output = io.BytesIO()
+        with zipfile.ZipFile(output, "w") as target:  # stored, so a byte can be changed
+            for name in source.namelist():
+                data = source.read(name)
+                target.writestr(name, data)
+                if name == "xl/worksheets/sheet1.xml":
+                    sheet = data
+        changed = sheet.replace(b"Student 299", b"Student 298")
+        self.assertNotEqual(changed, sheet)
+        self.assert_refused(output.getvalue().replace(sheet, changed))
