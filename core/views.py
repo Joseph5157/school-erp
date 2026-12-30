@@ -2087,7 +2087,9 @@ def assessment_marks_entry(request, pk):
     if assessment.is_open_for_entry:
         form = ResultEntryForm(request.POST or None, assessment=assessment)
         if request.method == "POST":
-            if form.is_valid():
+            if form.has_marks_off_roster():
+                messages.error(request, _MARKS_LIST_CHANGED)
+            elif form.is_valid():
                 try:
                     with transaction.atomic():
                         for enrollment, status, score in form.answers():
@@ -2118,6 +2120,10 @@ _MARKS_NO_LONGER = "You can no longer enter marks for this assessment. Reload th
 _MARKS_FINALIZED = "This assessment is finalized. Ask an administrator if a result needs correcting."
 _MARKS_NOT_YET = "Marks cannot be entered before the assessment date."
 _MARKS_OFF_ROSTER = "Not on this assessment's roster."
+_MARKS_LIST_CHANGED = (
+    "Marks were not saved. The Student list for this assessment has changed. "
+    "Check the list below and enter the marks again."
+)
 
 
 class _RowRefused(Exception):

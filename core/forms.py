@@ -1,4 +1,5 @@
 import datetime
+import re
 from decimal import Decimal, InvalidOperation
 
 from django import forms
@@ -944,6 +945,14 @@ class ResultEntryForm(FieldAccessibilityMixin, forms.Form):
     @staticmethod
     def score_name(enrollment):
         return f"score_{enrollment.pk}"
+
+    def has_marks_off_roster(self):
+        """Were marks sent for a Student this form has no row for? Then the page was out of
+        date (say, the assessment changed Section), and those marks would be dropped silently."""
+        return any(
+            value.strip() and re.fullmatch(r"(status|score)_\d+", name) and name not in self.fields
+            for name, value in self.data.items()
+        )
 
     def clean(self):
         cleaned_data = super().clean()
