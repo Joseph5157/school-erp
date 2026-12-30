@@ -1800,8 +1800,6 @@ class AttendanceEntry(models.Model):
         """
         if new_status not in AttendanceStatus.values:
             raise ValidationError("Invalid attendance status.")
-        if new_status == self.status:
-            raise ValidationError("Attendance already has this status.")
         reason = (reason or "").strip()
         if not reason:
             raise ValidationError("A reason is required when correcting attendance.")
@@ -1823,6 +1821,10 @@ class AttendanceEntry(models.Model):
                     "This register is still a draft; edit its attendance directly instead "
                     "of recording a correction."
                 )
+            # Another correction may have been saved while this one waited for the lock.
+            self.refresh_from_db(fields=["status", "absence_note"])
+            if new_status == self.status:
+                raise ValidationError("Attendance already has this status.")
             AttendanceCorrection.objects.create(
                 entry=self,
                 previous_status=self.status,
@@ -3425,8 +3427,6 @@ class StudentResult(models.Model):
                 raise ValidationError(
                     f"A score must be between 0 and {self.assessment.maximum_marks}."
                 )
-        if new_status == self.status and new_score == self.score:
-            raise ValidationError("The result already has this value.")
         with transaction.atomic():
             status = (
                 Assessment.objects.select_for_update()
@@ -3438,6 +3438,10 @@ class StudentResult(models.Model):
                 raise ValidationError(
                     "This assessment is still a draft; the teacher edits its results directly."
                 )
+            # Another correction may have been saved while this one waited for the lock.
+            self.refresh_from_db(fields=["status", "score"])
+            if new_status == self.status and new_score == self.score:
+                raise ValidationError("The result already has this value.")
             ResultCorrection.objects.create(
                 result=self,
                 previous_status=self.status,

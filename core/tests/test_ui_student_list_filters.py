@@ -83,17 +83,32 @@ class StudentListFilterTests(AuthorizationClientsMixin, Phase4Fixture, TestCase)
         self.assertEqual(self.names(response), ["Unplaced Student"])
 
     def test_absent_3plus_days_chip(self):
-        _, enrollment = self.place("Absent Student")
-        self.place("Present Student")
-        for day in (1, 2, 3):
-            register = AttendanceRegister.objects.create(
-                academic_year=self.year, class_grade=self.grade6,
-                section=self.six_a, date=date(2026, 7, day),
-            )
-            register.capture(enrollment=enrollment, status=AttendanceStatus.ABSENT)
+        _, absent = self.place("Absent Student")
+        _, present = self.place("Present Student")
+        for day in (1, 2):
+            self.take_attendance(date(2026, 7, day), absent=absent, present=present)
+        # A draft is not official yet, so it does not count as the third day.
+        draft = self.take_attendance(
+            date(2026, 7, 3), absent=absent, present=present, submit=False
+        )
+        response = self.administrator.get(self.url, {"chip": "absent"})
+        self.assertEqual(self.names(response), [])
 
+        draft.submit(actor=self.admin)
         response = self.administrator.get(self.url, {"chip": "absent"})
         self.assertEqual(self.names(response), ["Absent Student"])
+
+    def take_attendance(self, on_date, *, absent, present=None, submit=True):
+        register = AttendanceRegister.objects.create(
+            academic_year=absent.academic_year, class_grade=self.grade6,
+            section=self.six_a, date=on_date,
+        )
+        register.capture(enrollment=absent, status=AttendanceStatus.ABSENT)
+        if present is not None:
+            register.capture(enrollment=present, status=AttendanceStatus.PRESENT)
+        if submit:
+            register.submit(actor=self.admin)
+        return register
 
     def _old_year(self):
         return AcademicYear.objects.create(
@@ -130,11 +145,7 @@ class StudentListFilterTests(AuthorizationClientsMixin, Phase4Fixture, TestCase)
             section=self.six_a, start_date=date(2024, 6, 1),
         )
         for day in (1, 2, 3):
-            register = AttendanceRegister.objects.create(
-                academic_year=old_year, class_grade=self.grade6,
-                section=self.six_a, date=date(2024, 7, day),
-            )
-            register.capture(enrollment=old_enrollment, status=AttendanceStatus.ABSENT)
+            self.take_attendance(date(2024, 7, day), absent=old_enrollment)
 
         response = self.administrator.get(self.url, {"chip": "absent"})
         self.assertEqual(self.names(response), [])

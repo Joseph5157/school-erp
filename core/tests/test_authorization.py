@@ -3,6 +3,7 @@ from unittest import mock
 
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
+from django.core.exceptions import ValidationError
 from django.test import TestCase
 from django.urls import reverse
 
@@ -1686,6 +1687,25 @@ class AttendanceCorrectionAuthorizationTests(
         self.entry.refresh_from_db()
         self.assertEqual(self.entry.status, AttendanceStatus.PRESENT)
         self.assertFalse(AttendanceCorrection.objects.exists())
+
+    def test_a_correction_read_before_another_one_records_what_it_really_replaced(self):
+        repeat = AttendanceEntry.objects.get(pk=self.entry.pk)
+        stale = AttendanceEntry.objects.get(pk=self.entry.pk)
+        self.entry.record_status_change(
+            AttendanceStatus.ABSENT, actor=self.admin_user, reason="first", absence_note="Fever"
+        )
+        with self.assertRaisesMessage(ValidationError, "already has this status"):
+            repeat.record_status_change(
+                AttendanceStatus.ABSENT, actor=self.admin_user, reason="again"
+            )
+        stale.record_status_change(
+            AttendanceStatus.PRESENT, actor=self.admin_user, reason="second"
+        )
+        self.assertEqual(
+            list(AttendanceCorrection.objects.order_by("pk").values_list(
+                "previous_status", "previous_absence_note", "new_status", "new_absence_note")),
+            [("PRESENT", "", "ABSENT", "Fever"), ("ABSENT", "Fever", "PRESENT", "")],
+        )
 
     def test_missing_entry_is_not_found(self):
         response = self.administrator.get(
