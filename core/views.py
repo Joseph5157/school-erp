@@ -2264,8 +2264,14 @@ def assessment_marks_autosave(request, pk):
 
 
 @administrator_required("core.change_assessment")
+@transaction.atomic
 def assessment_update(request, pk):
-    assessment = get_object_or_404(_assessments(), pk=pk)
+    assessments = _assessments()
+    if request.method == "POST":
+        # Finalizing and marks entry take this lock too, so neither can happen between the
+        # checks below and the save, which writes every field.
+        assessments = assessments.select_for_update(of=("self",))
+    assessment = get_object_or_404(assessments, pk=pk)
     if assessment.is_finalized:
         messages.error(request, "A finalized assessment cannot be edited.")
         return redirect("core:assessment-detail", pk=assessment.pk)
