@@ -343,6 +343,32 @@ class AutosaveIdempotentRetryTests(AutosaveFixture, TestCase):
         self.assertContains(response, OFF_ROSTER, status_code=404)
 
 
+class StaleAssessmentTests(AutosaveFixture, TestCase):
+    """save_draft_result checks the assessment as it is now, not as the caller loaded it."""
+
+    def assert_refused(self, message, **changes):
+        stale = Assessment.objects.get(pk=self.test1.pk)
+        Assessment.objects.filter(pk=self.test1.pk).update(**changes)
+        with self.assertRaisesMessage(ValidationError, message):
+            self.result(stale, self.asha, "MARKED", "18")
+        self.assertFalse(StudentResult.objects.exists())
+
+    def test_a_lowered_maximum_is_respected(self):
+        self.assert_refused("A score cannot exceed 10", maximum_marks=10)
+
+    def test_a_changed_section_is_respected(self):
+        self.assign(self.rao, self.maths, self.six_b)  # still their assessment, another roster
+        self.assert_refused("not on the assessment's roster", section=self.six_b)
+
+    def test_a_section_the_teacher_does_not_have_is_refused(self):
+        self.assert_refused("Only the teacher assigned", section=self.six_b)
+
+    def test_a_postponed_date_is_respected(self):
+        self.assert_refused(
+            "before the assessment date", assessment_date=MONDAY + timedelta(days=1)
+        )
+
+
 @skipUnless(connection.vendor == "postgresql", "SELECT ... FOR UPDATE only reaches PostgreSQL")
 class AutosaveLockOrderSqlTests(AutosaveFixture, TestCase):
     def test_the_assessment_is_locked_before_the_result_row(self):
@@ -649,6 +675,29 @@ class AutosaveConcurrencyTests(AutosaveFixture, TransactionTestCase):
         self.assertEqual(outcomes, (302, 302))
         self.test1.refresh_from_db()
         self.assertEqual(self.test1.section, self.six_b)
+
+    def test_maximum_lowered_first_then_whole_form_is_refused(self):
+        def lower_maximum():
+            return self.edit(
+                term=self.term1.pk, offering=self.maths.pk, section=self.six_a.pk,
+                assessment_date="2026-07-15", maximum_marks="10",
+            )
+
+        pk = self.asha.pk
+
+        def save_draft():
+            response = self.teacher.post(
+                self.entry_url(self.test1), {f"status_{pk}": "MARKED", f"score_{pk}": "18"})
+            return response.status_code, response.content.decode()
+
+        edited, (status, page) = self.run_threads(
+            lower_maximum, save_draft, hold_point=self.hold_inside_edit())
+        self.assertEqual((edited, status), (302, 200))
+        self.assertIn("A score cannot exceed 10", page)
+        self.assertIn('value="18"', page)  # what the teacher typed is kept
+        self.assertFalse(StudentResult.objects.exists())
+        self.test1.refresh_from_db()
+        self.assertEqual(self.test1.maximum_marks, Decimal("10"))
 
     def test_edit_first_then_finalize_stays_finalized(self):
         self.save_all()

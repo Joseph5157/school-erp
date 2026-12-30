@@ -3243,28 +3243,36 @@ class Assessment(models.Model):
         """
         from core.authorization import can_enter_results
 
-        if not can_enter_results(actor, self.offering, self.section):
-            raise ValidationError(
-                "Only the teacher assigned to this Subject and Section can enter results."
-            )
-        if _as_date(self.assessment_date) > business_today():
-            raise ValidationError("Results cannot be entered before the assessment date.")
-        if status == ResultStatus.ABSENT:
-            score = None
-        result = self.results.filter(academic_enrollment=enrollment).first() or StudentResult(
-            assessment=self, academic_enrollment=enrollment
-        )
-        result.status = status
-        result.score = None if score in (None, "") else Decimal(str(score))
-        result.entered_by = actor
-        result.full_clean(validate_constraints=False)
         try:
             with transaction.atomic():
-                if self._lock() != self.Status.DRAFT:
+                # Lock first, then re-read what an administrator's edit can change: every check
+                # below must see the assessment this result is saved against.
+                self._lock()
+                self.refresh_from_db(
+                    fields=["status", "assessment_date", "maximum_marks", "offering", "section"]
+                )
+                if not can_enter_results(actor, self.offering, self.section):
+                    raise ValidationError(
+                        "Only the teacher assigned to this Subject and Section can enter results."
+                    )
+                if _as_date(self.assessment_date) > business_today():
+                    raise ValidationError(
+                        "Results cannot be entered before the assessment date."
+                    )
+                if self.status != self.Status.DRAFT:
                     raise ValidationError(
                         "This assessment is finalized; results can only be corrected by an "
                         "administrator."
                     )
+                if status == ResultStatus.ABSENT:
+                    score = None
+                result = self.results.filter(
+                    academic_enrollment=enrollment
+                ).first() or StudentResult(assessment=self, academic_enrollment=enrollment)
+                result.status = status
+                result.score = None if score in (None, "") else Decimal(str(score))
+                result.entered_by = actor
+                result.full_clean(validate_constraints=False)
                 result.save()
         except IntegrityError:
             raise ValidationError(
