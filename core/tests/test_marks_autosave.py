@@ -369,6 +369,41 @@ class StaleAssessmentTests(AutosaveFixture, TestCase):
         )
 
 
+class StalePageTests(AutosaveFixture, TestCase):
+    """Save draft from a page whose Student list is out of date."""
+
+    LIST_CHANGED = "The Student list for this assessment has changed"
+
+    def post_form(self, *rows):
+        data = {}
+        for enrollment, status, score in rows:
+            data[f"status_{enrollment.pk}"], data[f"score_{enrollment.pk}"] = status, score
+        return self.teacher.post(self.entry_url(self.test1), data)
+
+    def test_marks_for_the_old_section_are_refused_not_dropped(self):
+        self.assign(self.rao, self.maths, self.six_b)
+        Assessment.objects.filter(pk=self.test1.pk).update(section=self.six_b)
+        response = self.post_form((self.asha, "MARKED", "18"))
+        self.assertContains(response, self.LIST_CHANGED)
+        self.assertFalse(StudentResult.objects.exists())
+
+    def test_one_student_off_the_list_saves_nothing_and_the_page_can_be_sent_again(self):
+        AcademicEnrollment.objects.filter(pk=self.asha.pk).update(start_date=date(2026, 8, 1))
+        response = self.post_form((self.asha, "", "18"), (self.bina, "MARKED", "12"))
+        self.assertContains(response, self.LIST_CHANGED)
+        self.assertContains(response, 'value="12"')  # Bina's typed score is kept
+        self.assertNotContains(response, f'name="score_{self.asha.pk}"')
+        self.assertFalse(StudentResult.objects.exists())
+        self.assertEqual(self.post_form((self.bina, "MARKED", "12")).status_code, 302)
+        self.assertEqual(self.saved(self.bina), ("MARKED", Decimal("12")))
+
+    def test_blank_rows_off_the_list_do_not_block_a_save(self):
+        AcademicEnrollment.objects.filter(pk=self.asha.pk).update(start_date=date(2026, 8, 1))
+        response = self.post_form((self.asha, "", ""), (self.bina, "MARKED", "12"))
+        self.assertEqual(response.status_code, 302)
+        self.assertEqual(self.saved(self.bina), ("MARKED", Decimal("12")))
+
+
 @skipUnless(connection.vendor == "postgresql", "SELECT ... FOR UPDATE only reaches PostgreSQL")
 class AutosaveLockOrderSqlTests(AutosaveFixture, TestCase):
     def test_the_assessment_is_locked_before_the_result_row(self):
@@ -570,9 +605,10 @@ class AutosaveConcurrencyTests(AutosaveFixture, TransactionTestCase):
         with conn.cursor() as cursor:
             cursor.execute("SET lock_timeout = '5s'")
 
-    def run_threads(self, holder, waiter, *, hold_point):
+    def run_threads(self, holder, waiter, *, hold_point, waiter_ready=None):
         """Run `holder` until it sets `hold_point` (holding the assessment lock), start `waiter`,
-        check it is blocked, then let `holder` commit. An exception counts as an outcome."""
+        check it is blocked, then let `holder` commit. An exception counts as an outcome.
+        `waiter_ready` is set by a waiter that must get that far before `holder` commits."""
         outcomes = {}
 
         def run(name, work):
@@ -591,6 +627,8 @@ class AutosaveConcurrencyTests(AutosaveFixture, TransactionTestCase):
         self.assertTrue(hold_point.wait(10), "the holder never reached its lock")
         second = threading.Thread(target=run, args=("waiter", waiter), name="waiter")
         second.start()
+        if waiter_ready is not None:
+            self.assertTrue(waiter_ready.wait(9), "the waiter never reached its save")
         time.sleep(0.5)
         self.assertTrue(second.is_alive(), "the waiter did not wait for the assessment lock")
         self.release.set()
@@ -684,6 +722,16 @@ class AutosaveConcurrencyTests(AutosaveFixture, TransactionTestCase):
             )
 
         pk = self.asha.pk
+        saving = threading.Event()  # the page is loaded and its form accepted 18 out of 20
+        original = Assessment.save_draft_result
+
+        def signalled(assessment, **kwargs):
+            saving.set()
+            return original(assessment, **kwargs)
+
+        patch = mock.patch.object(Assessment, "save_draft_result", signalled)
+        patch.start()
+        self.addCleanup(patch.stop)
 
         def save_draft():
             response = self.teacher.post(
@@ -691,7 +739,8 @@ class AutosaveConcurrencyTests(AutosaveFixture, TransactionTestCase):
             return response.status_code, response.content.decode()
 
         edited, (status, page) = self.run_threads(
-            lower_maximum, save_draft, hold_point=self.hold_inside_edit())
+            lower_maximum, save_draft, hold_point=self.hold_inside_edit(),
+            waiter_ready=saving)
         self.assertEqual((edited, status), (302, 200))
         self.assertIn("A score cannot exceed 10", page)
         self.assertIn('value="18"', page)  # what the teacher typed is kept
