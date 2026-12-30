@@ -2071,7 +2071,8 @@ class AcademicTerm(models.Model):
                 academic_year_id=self.academic_year_id, student_id__in=candidate_ids
             )
             .select_related("student")
-            .order_by("-start_date")
+            # The database sorts the names, as on every other Student list.
+            .order_by("student__full_name", "student_id", "-start_date")
         ):
             by_student.setdefault(enrollment.student_id, []).append(enrollment)
         end, start = _as_date(self.end_date), _as_date(self.start_date)
@@ -2089,8 +2090,6 @@ class AcademicTerm(models.Model):
                 )
             if placement is not None and placement.section_id in rosters:
                 rosters[placement.section_id].append(placement.student)
-        for students in rosters.values():
-            students.sort(key=lambda student: (student.full_name.casefold(), student.pk))
         return rosters
 
     def __str__(self):

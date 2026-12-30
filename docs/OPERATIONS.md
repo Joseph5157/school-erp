@@ -361,7 +361,12 @@ sessions that have already expired, so nobody is signed out, and it is safe to r
 time.
 
 **Deploy step (needs its own approval):** add `python manage.py clearsessions;` to the cron start
-command, staging first.
+command, staging first. Before that, run it once by hand from the service shell and check that it
+finishes without an error: the first run has the most to delete, and a cron failure is not reported.
+If it is cancelled by the statement timeout, run it once as
+`DB_STATEMENT_TIMEOUT=0 python manage.py clearsessions`.
+
+When changing the cron command, add to the one that is there; do not drop a step it already has.
 
 ## Usage measurement (ADR 0027)
 
@@ -390,7 +395,7 @@ daily purge as they pass 180 days; nothing else needs doing.
 cron service as its own step, whether measurement is on or off, and prints only the number of
 rows deleted. It is safe to run by hand at any time. **Every deployment needs this daily cron
 step**, including a production school without the demo refresh: there, the cron start command is
-`sh -c "python manage.py purge_usage_counters; python manage.py clearsessions; python manage.py expire_import_batches"`.
+`sh -c "python manage.py purge_usage_counters; python manage.py purge_sign_in_help_requests; python manage.py clearsessions; python manage.py expire_import_batches"`.
 Because the purge is followed by `;`, a failed purge does not stop the next step and does not
 fail the job, so `usage_report`'s stale-row warning is how a missing or failing purge shows up.
 
