@@ -157,16 +157,18 @@ class RemarksPanelTests(TeacherHomeFixture, TestCase):
             [(self.term1, 2, 1), (self.term2, 2, 0)],
         )
 
-    def test_bulk_roster_matches_section_roster_after_transfer(self):
+    def test_rosters_match_the_placement_rule_after_transfer(self):
         asha, _ = self.make_student("Asha")
-        self.make_student("Ravi", section=self.six_b)
+        ravi, _ = self.make_student("Ravi", section=self.six_b)
         asha.enroll(academic_year=self.year, class_grade=self.grade6, section=self.six_b,
                     start_date=date(2026, 9, 1))
         for term in (self.term1, self.term2):
             bulk = term.section_rosters([self.six_a, self.six_b])
             for section in (self.six_a, self.six_b):
                 with self.subTest(term=term.name, section=section.name):
-                    self.assertEqual(bulk[section.pk], term.section_roster(section))
+                    placed = [s for s in (asha, ravi) if term.enrollment_for(s).section == section]
+                    self.assertEqual(bulk[section.pk], placed)
+                    self.assertEqual(term.section_roster(section), placed)
 
 
 class QueryCountTests(TeacherHomeFixture, TestCase):

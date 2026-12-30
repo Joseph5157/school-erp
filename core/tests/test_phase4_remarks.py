@@ -9,7 +9,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from core.authorization import can_write_term_remarks
-from core.models import Assessment, SectionClassTeacher, TermRemark
+from core.models import Assessment, SectionClassTeacher, Student, TermRemark
 from core.tests.phase4_fixtures import Phase4Fixture
 
 TODAY = date(2026, 10, 10)
@@ -36,6 +36,14 @@ class TermPlacementTests(Phase4Fixture, TestCase):
         self.assertIsNone(self.term1.enrollment_for(late))
         self.assertNotIn(late, self.term1.section_roster(self.six_a))
         self.assertIn(late, self.term2.section_roster(self.six_a))
+
+    def test_roster_is_in_the_database_name_order_in_one_query(self):
+        for name in ("Zara Khan", "anita Das", "Desai", "De Souza", "Ajay", "A. Kumar"):
+            self.make_student(name)
+        with self.assertNumQueries(1):
+            roster = self.term1.section_roster(self.six_a)
+        self.assertEqual(len(roster), 8)
+        self.assertEqual(roster, list(Student.objects.order_by("full_name", "pk")))
 
 
 @mock.patch("core.models.business_today", new=lambda: TODAY)

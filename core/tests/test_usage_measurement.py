@@ -302,7 +302,8 @@ class PurgeTests(TestCase):
     def test_cron_start_command_runs_purge_as_its_own_step(self):
         readme = (settings.BASE_DIR / "README.md").read_text(encoding="utf-8")
         self.assertIn('sh -c "python manage.py purge_usage_counters; python manage.py '
-                      'expire_import_batches', readme)
+                      'purge_sign_in_help_requests; python manage.py clearsessions; '
+                      'python manage.py expire_import_batches', readme)
 
 
 class ReportTests(TestCase):
