@@ -37,6 +37,13 @@ class TermPlacementTests(Phase4Fixture, TestCase):
         self.assertNotIn(late, self.term1.section_roster(self.six_a))
         self.assertIn(late, self.term2.section_roster(self.six_a))
 
+    def test_roster_is_by_name_whatever_the_capitals_in_one_query(self):
+        anita, _ = self.make_student("anita Das")
+        zara, _ = self.make_student("Zara Khan")
+        with self.assertNumQueries(1):
+            roster = self.term1.section_roster(self.six_a)
+        self.assertEqual(roster, [anita, self.meera, self.ravi, zara])
+
 
 @mock.patch("core.models.business_today", new=lambda: TODAY)
 class TermRemarkTests(Phase4Fixture, TestCase):

@@ -150,8 +150,13 @@ class SchoolLogo(models.Model):
 
     @classmethod
     def current_for(cls, school):
-        """The school's current logo version, or None (no logo or removed)."""
-        latest = cls.objects.filter(school=school).order_by("-uploaded_at", "-pk").first()
+        """The school's current logo version, or None (no logo or removed).
+
+        The image bytes are read only when `.image` is used: every page header asks for this.
+        """
+        latest = (
+            cls.objects.filter(school=school).defer("image").order_by("-uploaded_at", "-pk").first()
+        )
         return None if latest is None or latest.is_removal else latest
 
     def __str__(self):
@@ -2042,27 +2047,10 @@ class AcademicTerm(models.Model):
 
     def section_roster(self, section):
         """Students whose Term placement (see enrollment_for) is in `section`."""
-        candidates = (
-            AcademicEnrollment.objects.filter(
-                academic_year_id=self.academic_year_id,
-                section=section,
-                start_date__lte=self.end_date,
-            )
-            .filter(models.Q(end_date__isnull=True) | models.Q(end_date__gte=self.start_date))
-            .select_related("student")
-            .order_by("student__full_name", "pk")
-        )
-        students = []
-        for enrollment in candidates:
-            student = enrollment.student
-            if student not in students:
-                placement = self.enrollment_for(student)
-                if placement is not None and placement.section_id == section.pk:
-                    students.append(student)
-        return students
+        return self.section_rosters([section])[section.pk]
 
     def section_rosters(self, sections):
-        """`section_roster` for several Sections at once, in two queries.
+        """`section_roster` for several Sections at once, in one query.
 
         Returns {section_id: [Student, ...]} using exactly the placement rule
         of `enrollment_for`, ordered by Student name.
@@ -2102,7 +2090,7 @@ class AcademicTerm(models.Model):
             if placement is not None and placement.section_id in rosters:
                 rosters[placement.section_id].append(placement.student)
         for students in rosters.values():
-            students.sort(key=lambda student: (student.full_name, student.pk))
+            students.sort(key=lambda student: (student.full_name.casefold(), student.pk))
         return rosters
 
     def __str__(self):

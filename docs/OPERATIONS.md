@@ -352,6 +352,17 @@ test only on a local machine with made-up names.
 - **Overview warning** "Old requests are waiting to be deleted. Check the cron job." means the
   cleanup is not running.
 
+## Expired sign-in sessions
+
+Every sign-in stores a row in the database, and an expired row stays there until
+`python manage.py clearsessions` (built into Django) deletes it. **Every deployment needs this as a
+daily cron step**, followed by `;` so that a failure does not stop the later steps. It removes only
+sessions that have already expired, so nobody is signed out, and it is safe to run by hand at any
+time.
+
+**Deploy step (needs its own approval):** add `python manage.py clearsessions;` to the cron start
+command, staging first.
+
 ## Usage measurement (ADR 0027)
 
 The app can count, in daily totals, how its screens and steps are used, to guide later
@@ -379,7 +390,7 @@ daily purge as they pass 180 days; nothing else needs doing.
 cron service as its own step, whether measurement is on or off, and prints only the number of
 rows deleted. It is safe to run by hand at any time. **Every deployment needs this daily cron
 step**, including a production school without the demo refresh: there, the cron start command is
-`sh -c "python manage.py purge_usage_counters; python manage.py expire_import_batches"`.
+`sh -c "python manage.py purge_usage_counters; python manage.py clearsessions; python manage.py expire_import_batches"`.
 Because the purge is followed by `;`, a failed purge does not stop the next step and does not
 fail the job, so `usage_report`'s stale-row warning is how a missing or failing purge shows up.
 

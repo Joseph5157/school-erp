@@ -10,9 +10,10 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Group, Permission
 from django.core.exceptions import ValidationError
 from django.core.files.uploadedfile import SimpleUploadedFile
-from django.db import DatabaseError, IntegrityError, transaction
+from django.db import DatabaseError, IntegrityError, connection, transaction
 from django.db.models import ProtectedError
 from django.test import SimpleTestCase, TestCase
+from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 from PIL import Image, ImageFile, PngImagePlugin
@@ -481,6 +482,16 @@ class LogoViewTests(LogoFixture, TestCase):
                 self.assertContains(page, f'{reverse("core:school-logo")}?v={version.pk}')
                 self.assertContains(page, 'alt="Sri Vidya School logo"')
                 self.assertContains(page, "Everclass ERP</a>")
+
+    def test_pages_do_not_load_the_image_to_link_to_it(self):
+        self.upload(self.admin_client)
+        with CaptureQueriesContext(connection) as queries:
+            page = self.client_for(self.teacher).get(reverse("core:my-home"))
+        self.assertContains(page, 'class="erp-brand-logo"')
+        logo_queries = [q["sql"] for q in queries if 'FROM "core_schoollogo"' in q["sql"]]
+        self.assertTrue(logo_queries)
+        for sql in logo_queries:
+            self.assertNotIn('"core_schoollogo"."image"', sql)
 
     def test_header_keeps_the_everclass_mark_beside_the_school_logo(self):
         # The school's logo leads; the product mark stays visible next to the product name.
