@@ -98,6 +98,25 @@ class CorrectionTests(Phase4Fixture, TestCase):
             ("MARKED", Decimal("16"), "ABSENT", None, "third"),
         ])
 
+    def test_a_correction_read_before_another_one_records_what_it_really_replaced(self):
+        repeat = StudentResult.objects.get(pk=self.ravi_result.pk)
+        stale = StudentResult.objects.get(pk=self.ravi_result.pk)
+        self.ravi_result.correct(
+            new_status=ResultStatus.MARKED, new_score="18", actor=self.admin, reason="first"
+        )
+        with self.assertRaisesMessage(ValidationError, "already has this value"):
+            repeat.correct(
+                new_status=ResultStatus.MARKED, new_score="18", actor=self.admin, reason="again"
+            )
+        stale.correct(
+            new_status=ResultStatus.MARKED, new_score="16", actor=self.admin, reason="second"
+        )
+        self.assertEqual(
+            list(self.ravi_result.corrections.order_by("pk").values_list(
+                "previous_score", "new_score")),
+            [(Decimal("17"), Decimal("18")), (Decimal("18"), Decimal("16"))],
+        )
+
     def test_rejections_change_nothing(self):
         cases = [
             dict(new_status=ResultStatus.MARKED, new_score="17", actor=self.admin, reason="x"),

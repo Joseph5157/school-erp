@@ -4430,15 +4430,21 @@ def student_list(request):
     elif chip == "unplaced":
         students = students.filter(~Exists(active_enrollments))
     elif chip == "absent":
-        students = students.annotate(
-            absent_days=Count(
-                "enrollments__attendance_entries",
-                filter=Q(
-                    enrollments__academic_year=current_year,
-                    enrollments__attendance_entries__status=AttendanceStatus.ABSENT,
-                ),
+        # The same rule as the reports: submitted registers on school days only.
+        often_absent = (
+            reports.reportable_entries(
+                AttendanceEntry.objects.filter(
+                    status=AttendanceStatus.ABSENT,
+                    academic_enrollment__academic_year=current_year,
+                )
             )
-        ).filter(absent_days__gte=3)
+            .order_by()
+            .values("academic_enrollment__student_id")
+            .annotate(absent_days=Count("id"))
+            .filter(absent_days__gte=3)
+            .values("academic_enrollment__student_id")
+        )
+        students = students.filter(pk__in=often_absent)
 
     class_choices = []
     section_choices = []
