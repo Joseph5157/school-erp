@@ -17,7 +17,7 @@ from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 
 from core import guardian_accounts as ga
-from core.forms import ResultEntryForm
+from core.forms import AssessmentForm, ResultEntryForm
 from core.models import (
     TEACHERS_GROUP_NAME,
     AcademicEnrollment,
@@ -614,6 +614,74 @@ class AutosaveConcurrencyTests(AutosaveFixture, TransactionTestCase):
         )
         self.assertEqual((holder, waiter), ("finalized", 409))
         self.assertEqual(self.saved(self.asha), ("MARKED", Decimal("10")))
+
+    def edit(self, **changes):
+        response = self.client_for(self.admin).post(
+            reverse("core:assessment-update", args=[self.test1.pk]),
+            {"name": "Renamed", "pass_mark": "", **changes},
+        )
+        return response.status_code
+
+    def hold_inside_edit(self):
+        """The thread named "holder" pauses just before its edit is saved."""
+        held = threading.Event()
+        original = AssessmentForm.save
+
+        def paused(form, *args, **kwargs):
+            if threading.current_thread().name == "holder":
+                held.set()
+                self.release.wait(10)
+            return original(form, *args, **kwargs)
+
+        patch = mock.patch.object(AssessmentForm, "save", paused)
+        patch.start()
+        self.addCleanup(patch.stop)
+        return held
+
+    def test_saving_a_section_change_twice_at_once_works_both_times(self):
+        def move():
+            return self.edit(
+                term=self.term1.pk, offering=self.maths.pk, section=self.six_b.pk,
+                assessment_date="2026-07-15", maximum_marks="20",
+            )
+
+        outcomes = self.run_threads(move, move, hold_point=self.hold_inside_edit())
+        self.assertEqual(outcomes, (302, 302))
+        self.test1.refresh_from_db()
+        self.assertEqual(self.test1.section, self.six_b)
+
+    def test_edit_first_then_finalize_stays_finalized(self):
+        self.save_all()
+        held = self.hold_inside_edit()
+
+        def finalize():
+            Assessment.objects.get(pk=self.test1.pk).finalize(actor=self.admin)
+            return "finalized"
+
+        outcomes = self.run_threads(self.edit, finalize, hold_point=held)
+        self.assertEqual(outcomes, (302, "finalized"))
+        self.test1.refresh_from_db()
+        self.assertEqual((self.test1.name, self.test1.status), ("Renamed", "FINALIZED"))
+
+    def test_finalize_first_then_edit_is_refused(self):
+        self.save_all()
+        name = self.test1.name
+        held = threading.Event()
+        assessment = Assessment.objects.get(pk=self.test1.pk)
+
+        def finalize_and_hold():
+            from django.db import transaction
+
+            with transaction.atomic():
+                assessment.finalize(actor=self.admin)
+                held.set()
+                self.release.wait(10)
+            return "finalized"
+
+        outcomes = self.run_threads(finalize_and_hold, self.edit, hold_point=held)
+        self.assertEqual(outcomes, ("finalized", 302))
+        self.test1.refresh_from_db()
+        self.assertEqual((self.test1.name, self.test1.status), (name, "FINALIZED"))
 
     def test_autosave_first_then_finalize_sees_the_saved_row(self):
         self.save_all()

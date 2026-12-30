@@ -2264,7 +2264,13 @@ def assessment_marks_autosave(request, pk):
 
 
 @administrator_required("core.change_assessment")
+@transaction.atomic
 def assessment_update(request, pk):
+    if request.method == "POST":
+        # Finalizing and marks entry take this lock too, so neither can happen between the
+        # checks below and the save, which writes every field. Locked on its own, before the
+        # read below: a locked join finds no row if the edit it waited for changed the Section.
+        get_object_or_404(Assessment.objects.select_for_update(), pk=pk)
     assessment = get_object_or_404(_assessments(), pk=pk)
     if assessment.is_finalized:
         messages.error(request, "A finalized assessment cannot be edited.")
