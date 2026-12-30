@@ -158,7 +158,7 @@ from core.models import (
     TermRemark,
     business_today,
 )
-from core.tables import Column, build_table, parse_choice
+from core.tables import Column, build_table, parse_choice, search_text
 
 
 @administrator_required("core.view_school")
@@ -1791,7 +1791,7 @@ def my_students(request):
             (group for group in groups if group["is_class_teacher"]), groups[0]
         )
 
-    student_query = request.GET.get("q", "").strip()
+    student_query = search_text(request)
     selected_enrollments = []
     if selected_group is not None:
         selected_enrollments = selected_group["enrollments"]
@@ -2934,7 +2934,7 @@ APPLICANT_COLUMNS = (
 @administrator_required("core.view_applicant")
 def applicant_list(request):
     status = parse_choice(request, "status", Applicant.AdmissionStatus.choices)
-    query = request.GET.get("q", "").strip()
+    query = search_text(request)
     applicants = Applicant.objects.all()
     if status:
         applicants = applicants.filter(admission_status=status)
@@ -3124,7 +3124,7 @@ def _is_id(value):
 
 def _guardian_lookup_context(request, form, linked_ids, create_param, target_pk):
     """Search results, or the one Guardian chosen from them, for the add-Guardian pages."""
-    query = request.GET.get("q", "").strip()
+    query = search_text(request)
     chosen = form.data.get("guardian", "") if form.is_bound else request.GET.get("guardian", "")
     selected = None
     if _is_id(chosen):
@@ -3279,7 +3279,7 @@ def _guardians_with_links(guardians):
 
 @administrator_required("core.view_guardian")
 def guardian_list(request):
-    query = request.GET.get("q", "").strip()
+    query = search_text(request)
     guardians = Guardian.objects.all()
     if query:
         guardians = guardians.filter(
@@ -4371,7 +4371,7 @@ def _student_chips(
 
 @administrator_required("core.view_student")
 def student_list(request):
-    query = request.GET.get("q", "").strip()
+    query = search_text(request)
     if query:
         _start_find_student(request)  # only that a search was made; the term is never kept
     status = parse_choice(request, "status", Student.Status.choices)

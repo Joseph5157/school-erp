@@ -56,6 +56,10 @@ class TermRemarkTests(Phase4Fixture, TestCase):
         self.iyer_client = self.client_class()
         self.iyer_client.login(username="iyer", password="pass-12345")
 
+    def test_each_remark_box_is_labelled_with_the_student(self):
+        response = self.rao_client.get(self.url, {"section": self.six_a.pk})
+        self.assertContains(response, 'aria-label="Remark for Ravi Rao"', count=1)
+
     def test_who_may_write(self):
         self.assertTrue(can_write_term_remarks(self.admin, self.term1, self.six_a))
         self.assertTrue(can_write_term_remarks(self.rao, self.term1, self.six_a))

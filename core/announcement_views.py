@@ -13,7 +13,7 @@ from core import announcements, notifications, one_time_forms
 from core.authorization import administrator_required
 from core.forms import AnnouncementForm, WithdrawalForm
 from core.models import Announcement, School
-from core.tables import Column, build_table, parse_choice
+from core.tables import Column, build_table, parse_choice, search_text
 
 STATUS_CHOICES = [("live", "Live"), ("withdrawn", "Withdrawn")]
 
@@ -33,7 +33,7 @@ def _announcements():
 
 @administrator_required("core.view_announcement")
 def announcement_list(request):
-    query = request.GET.get("q", "").strip()
+    query = search_text(request)
     status = parse_choice(request, "status", STATUS_CHOICES)
     audience = parse_choice(request, "audience", Announcement.Audience.choices)
     notices = _announcements()

@@ -45,6 +45,14 @@ def restore_head(head):
     head.save(update_fields=["archived_at", "archived_by", "updated_at"])
 
 
+def _check_due_date(year, instalment_name, due_date):
+    if not year.contains(due_date):
+        raise ValidationError(
+            f"{instalment_name} is due on {due_date:%d %b %Y}, which is outside the academic year "
+            f"{year.name} ({year.start_date:%d %b %Y} to {year.end_date:%d %b %Y})."
+        )
+
+
 @transaction.atomic
 def add_line(structure_pk, *, head, instalment_name, due_date, amount):
     structure = _locked(structure_pk, Status.DRAFT, "Only a draft structure can be changed.")
@@ -55,6 +63,7 @@ def add_line(structure_pk, *, head, instalment_name, due_date, amount):
         due_date=due_date, amount=amount,
     )
     line.full_clean()
+    _check_due_date(structure.academic_year, line.instalment_name, line.due_date)
     # One due date per instalment. The structure row is locked, so this cannot be raced.
     other = structure.lines.filter(instalment_name__iexact=line.instalment_name).exclude(
         due_date=line.due_date
@@ -84,6 +93,8 @@ def activate(structure_pk, actor):
     lines = list(structure.lines.select_related("head"))
     if not lines:
         raise ValidationError("Add at least one charge before activating.")
+    for line in lines:  # an older draft, or a year whose dates changed since
+        _check_due_date(structure.academic_year, line.instalment_name, line.due_date)
     if structure.class_grade.archived_at is not None:
         raise ValidationError("This Class/Grade is archived.")
     if any(line.head.is_archived for line in lines):
