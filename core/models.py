@@ -1670,7 +1670,7 @@ class AttendanceRegister(models.Model):
             return "This date is not an instructional day in the school calendar."
         if not self.eligible_enrollments().exists():
             return (
-                "No Students are enrolled in this Section on this date; "
+                "No Students are on the attendance list for this Section on this date; "
                 "there is no attendance to submit."
             )
         if self.ineligible_entries().exists():

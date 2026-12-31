@@ -1,42 +1,50 @@
 """Inactive Students are off the attendance list on whole inactive days (ADR 0031)."""
 
 from datetime import date, datetime, time, timedelta
+from unittest import mock
 
+from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test import TestCase
 from django.test.utils import CaptureQueriesContext
 from django.urls import reverse
 from django.utils import timezone
 
-from core import reports, views
+from core import attendance_insights, reports, views
+from core.forms import AttendanceCaptureForm
 from core.models import (
     AcademicEnrollment,
     AttendanceRegister,
     AttendanceStatus,
     Notification,
+    SectionClassTeacher,
     Student,
     StudentStatusChange,
     inactive_periods,
 )
 from core.tests.phase4_fixtures import Phase4Fixture
+from core.tests.test_absence_runs import MON, RunFixture
+from core.tests.test_phase7_alerts import AlertFixture
 
 ACTIVE, INACTIVE = Student.Status.ACTIVE, Student.Status.INACTIVE
 LEFT, BACK = date(2026, 7, 7), date(2026, 7, 14)  # two Tuesdays
 
 
-class InactiveAttendanceTests(Phase4Fixture, TestCase):
+class StatusChanges:
+    def change(self, student, status, on, at=time(11), **extra):
+        """Record a status change as if made on `on` at the local time `at`."""
+        moment = timezone.make_aware(datetime.combine(on, at))
+        student.record_status_change(status, actor=self.admin, reason="Test", **extra)
+        latest = student.status_changes.first()
+        StudentStatusChange.objects.filter(pk=latest.pk).update(created_at=moment)
+        Student.objects.filter(pk=student.pk).update(status_changed_at=moment)
+
+
+class InactiveAttendanceTests(StatusChanges, Phase4Fixture, TestCase):
     def setUp(self):
         self.build_phase4()
         self.asha, self.asha_e = self.make_student("Asha Rao")
         self.ravi, self.ravi_e = self.make_student("Ravi Rao")
-
-    def change(self, student, status, on, at=time(11)):
-        """Record a status change as if made on `on` at the local time `at`."""
-        moment = timezone.make_aware(datetime.combine(on, at))
-        student.record_status_change(status, actor=self.admin, reason="Test")
-        latest = student.status_changes.first()
-        StudentStatusChange.objects.filter(pk=latest.pk).update(created_at=moment)
-        Student.objects.filter(pk=student.pk).update(status_changed_at=moment)
 
     def register(self, on, section=None):
         return AttendanceRegister.objects.create(
@@ -74,14 +82,13 @@ class InactiveAttendanceTests(Phase4Fixture, TestCase):
         Student.objects.filter(pk=self.ravi.pk).update(status_changed_at=None)
         self.assertIn("Ravi Rao", self.listed(BACK))  # no date known: never guessed
 
-    def test_register_submits_without_the_inactive_student_or_an_alert(self):
+    def test_register_submits_without_the_inactive_student(self):
         self.change(self.ravi, INACTIVE, LEFT)
         register = self.register(LEFT + timedelta(days=1))
         register.capture(enrollment=self.asha_e, status=AttendanceStatus.PRESENT)
         register.submit(actor=self.admin)
         self.assertTrue(register.is_submitted)
         self.assertFalse(register.entries.filter(academic_enrollment=self.ravi_e).exists())
-        self.assertFalse(Notification.objects.filter(student=self.ravi).exists())
 
     def test_deactivation_day_still_needs_a_mark(self):
         self.change(self.ravi, INACTIVE, LEFT)
@@ -139,6 +146,67 @@ class InactiveAttendanceTests(Phase4Fixture, TestCase):
         self.assertEqual(missing, [LEFT, BACK])
         self.assertEqual(len(reports.missing_attendance(LEFT, BACK, section=self.six_a)), 6)
 
+    def test_expected_registers_match_the_attendance_lists(self):
+        """Bounded and repeated enrollments, several changes and no status history."""
+        Student.objects.filter(pk__in=[self.asha.pk, self.ravi.pk]).update(
+            status=INACTIVE,
+            status_changed_at=timezone.make_aware(datetime.combine(LEFT, time(11))))
+        moved, first = self.make_student("Moved Rao")
+        AcademicEnrollment.objects.filter(pk=first.pk).update(
+            status=AcademicEnrollment.Status.COMPLETED, end_date=date(2026, 7, 15))
+        AcademicEnrollment.objects.create(
+            student=moved, academic_year=self.year, class_grade=self.grade6,
+            section=self.six_b, start_date=date(2026, 7, 17))
+        for status, on in ((INACTIVE, date(2026, 7, 2)), (ACTIVE, date(2026, 7, 9)),
+                           (INACTIVE, date(2026, 7, 13)), (ACTIVE, date(2026, 7, 21)),
+                           (INACTIVE, date(2026, 7, 23))):
+            self.change(moved, status, on)
+        start, end = date(2026, 7, 1), date(2026, 7, 31)
+        expected = {(on, section) for on, section, _ in reports.expected_registers(start, end)}
+        listed = {
+            (on, section.pk)
+            for on in (start + timedelta(days=n) for n in range(31))
+            if self.year.is_instructional_day(on)
+            for section in (self.six_a, self.six_b)
+            if AttendanceRegister(academic_year=self.year, class_grade=self.grade6,
+                                  section=section, date=on).eligible_enrollments().exists()
+        }
+        self.assertEqual(expected, listed)
+        self.assertEqual({on for on, section in listed if section == self.six_b.pk},
+                         {date(2026, 7, 21), date(2026, 7, 22), date(2026, 7, 23)})
+
+    def test_reactivated_after_the_register_was_submitted(self):
+        self.change(self.ravi, INACTIVE, LEFT)
+        register = self.register(BACK)
+        register.capture(enrollment=self.asha_e, status=AttendanceStatus.PRESENT)
+        register.submit(actor=self.admin)
+        self.change(self.ravi, ACTIVE, BACK)
+        self.assertEqual(list(register.unmarked_enrollments()), [self.ravi_e])
+        with self.assertRaises(ValidationError):
+            register.capture(enrollment=self.ravi_e, status=AttendanceStatus.PRESENT)
+
+    def test_teacher_page_and_autosave_leave_the_student_out(self):
+        self.change(self.ravi, INACTIVE, LEFT)
+        today = LEFT + timedelta(days=1)
+        for target in ("core.views.business_today", "core.models.business_today"):
+            patcher = mock.patch(target, new=lambda: today)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        SectionClassTeacher.assign(teacher=self.rao, academic_year=self.year,
+                                   section=self.six_a, start_date=date(2026, 6, 1))
+        register = self.register(today)
+        self.client.force_login(self.rao)
+        page = self.client.get(reverse("core:my-attendance", args=[self.six_a.pk]))
+        self.assertContains(page, "Asha Rao")
+        self.assertNotContains(page, "Ravi Rao")
+        url = reverse("core:my-attendance-autosave", args=[self.six_a.pk])
+        for enrollment, code in ((self.asha_e, 200), (self.ravi_e, 404)):
+            response = self.client.post(
+                url, {"enrollment": enrollment.pk, f"status_{enrollment.pk}": "PRESENT"},
+                headers={"HX-Request": "true"})
+            self.assertEqual(response.status_code, code)
+        self.assertEqual([e.academic_enrollment for e in register.entries.all()], [self.asha_e])
+
     def test_both_forms_of_the_rule_agree_day_by_day(self):
         # Off and on again on one day, twice, then left for good.
         for status, on in ((INACTIVE, date(2026, 7, 1)), (ACTIVE, date(2026, 7, 1)),
@@ -164,3 +232,47 @@ class InactiveAttendanceTests(Phase4Fixture, TestCase):
         self.change(self.ravi, INACTIVE, LEFT)
         page = self.client.get(reverse("core:student-reactivate-confirm", args=[self.ravi.pk]))
         self.assertContains(page, "on the attendance list again from today")
+        self.assertContains(page, "they cannot be marked for today")
+        self.ravi_e.delete()
+        page = self.client.get(reverse("core:student-reactivate-confirm", args=[self.ravi.pk]))
+        self.assertNotContains(page, "attendance list")
+        self.change(self.ravi, ACTIVE, BACK)
+        page = self.client.get(reverse("core:student-deactivate-confirm", args=[self.ravi.pk]))
+        self.assertNotContains(page, "attendance list")
+
+
+class InactiveAlertTests(StatusChanges, AlertFixture, TestCase):
+    def test_no_absence_alert_for_an_inactive_student(self):
+        self.change(self.asha, INACTIVE, self.today - timedelta(days=1),
+                    access_decisions={self.asha_grant.pk: "RETAINED"})
+        register = AttendanceRegister.objects.create(
+            academic_year=self.year, class_grade=self.grade6, section=self.six_a,
+            date=self.today)
+        # Both posted absent, as from a page opened before the deactivation took effect.
+        form = AttendanceCaptureForm(
+            {f"status_{e.pk}": "ABSENT" for e in (self.asha_e, self.bina_e)}, register=register)
+        self.assertTrue(form.is_valid(), form.errors)
+        for enrollment, status, note in form.statuses():
+            register.save_draft_entry(enrollment=enrollment, status=status, absence_note=note)
+        register.submit(actor=self.admin)
+        alerts = Notification.objects.filter(type=Notification.Type.ABSENCE)
+        self.assertEqual([alert.student for alert in alerts], [self.bina])
+
+
+class InactiveAbsenceRunTests(StatusChanges, RunFixture, TestCase):
+    def test_an_inactive_day_ends_the_run_and_is_not_called_untaken(self):
+        self.change(self.asha, INACTIVE, date(2026, 10, 5))
+        self.change(self.asha, ACTIVE, date(2026, 10, 8))
+        for on in (date(2026, 10, 8), date(2026, 10, 9), MON):
+            self.mark(on, {self.asha_e: AttendanceStatus.ABSENT})
+        run = self.run_for(self.asha)
+        self.assertEqual((run["days"], run["stopped_by"], run["at_least"], run["unknown_date"]),
+                         (3, attendance_insights.StopReason.INACTIVE, False, None))
+
+    def test_a_day_with_an_entry_counts_even_when_inactive(self):
+        days = (date(2026, 10, 7), date(2026, 10, 8), date(2026, 10, 9), MON)
+        for on in days:
+            self.mark(on, {self.asha_e: AttendanceStatus.ABSENT})
+        self.change(self.asha, INACTIVE, date(2026, 10, 7))
+        self.change(self.asha, ACTIVE, date(2026, 10, 9))
+        self.assertEqual(self.run_for(self.asha)["days"], 4)
