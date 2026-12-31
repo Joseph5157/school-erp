@@ -13,13 +13,16 @@ from unittest import mock
 from django.test import TestCase
 from django.urls import reverse
 
-from core import views
+from core import assessment_reports, guardian_accounts, reports, views
 from core.models import (
     AcademicEnrollment,
     AttendanceRegister,
     ClassGrade,
+    Guardian,
+    GuardianAccount,
     ResultStatus,
     Section,
+    StudentGuardian,
     StudentResult,
     StudentStatusChange,
 )
@@ -277,3 +280,131 @@ class ChangePlacementSummaryTests(HistoryFixture, TestCase):
         self.assertIsNone(summary["current"])
         self.assertIsNone(summary["ends_on"])
 
+
+class BackdatedChangeWarningTests(HistoryFixture, TestCase):
+    """The summary says what a back-dated change does to records already taken."""
+
+    def setUp(self):
+        self.build_history()
+        self.url = reverse("core:student-enroll", args=[self.student.pk])
+        self.payload = {
+            "academic_year": self.year.pk, "class_grade": self.grade6.pk,
+            "section": self.six_b.pk, "start_date": "2026-07-08",
+        }
+
+    def attendance(self, day, submit=True):
+        register = AttendanceRegister.objects.create(
+            academic_year=self.year, class_grade=self.grade6, section=self.six_a, date=day)
+        register.capture(enrollment=self.enrollment, status="PRESENT")
+        if submit:
+            register.submit(actor=self.admin)
+        return register
+
+    def result(self, name, day, finalize=True):
+        assessment = self.make_assessment(name=name, on=day)
+        StudentResult.objects.create(
+            assessment=assessment, academic_enrollment=self.enrollment,
+            status=ResultStatus.MARKED, score=Decimal("17"), entered_by=self.rao)
+        if finalize:
+            self.force_finalize(assessment)
+        return assessment
+
+    def review(self):
+        response = self.client.post(self.url, self.payload)
+        self.assertTemplateUsed(response, "core/enrollment_confirm.html")
+        return response, text_of(response.content.decode())
+
+    def confirm(self, response, **extra):
+        affected = response.context["summary"]["affected"]
+        return self.client.post(self.url, {
+            **self.payload, "confirm": "1", "affected": affected["token"] if affected else "",
+            **extra})
+
+    def placements(self):
+        return AcademicEnrollment.objects.filter(student=self.student).count()
+
+    def test_no_warning_when_every_record_is_older(self):
+        self.attendance(date(2026, 7, 7))
+        self.result("Old test", date(2026, 7, 7))
+        response, _ = self.review()
+        self.assertIsNone(response.context["summary"]["affected"])
+        self.assertNotContains(response, "alert-warning")
+        self.assertRedirects(self.confirm(response), reverse(
+            "core:student-detail", args=[self.student.pk]))
+
+    def test_attendance_count_is_exactly_what_stops_counting(self):
+        for day in (7, 8, 9):  # the day before, the start date and the day after
+            self.attendance(date(2026, 7, day))
+        AttendanceRegister.objects.filter(  # a Sunday: never counted, so never warned about
+            pk=self.attendance(date(2026, 7, 10)).pk).update(date=date(2026, 7, 12))
+        before = reports.student_summary(self.student)["total"]
+        response, text = self.review()
+        self.assertIn("2 attendance days will stop counting", text)
+        self.assertIn("The latest of these is dated 9 Jul 2026", text)
+        self.assertEqual(self.confirm(response).status_code, 302)
+        after = reports.student_summary(self.student)["total"]
+        self.assertEqual((before, after), (3, 1))
+
+    def test_finalized_result_stays_on_the_report_card(self):
+        assessment = self.result("Unit Test 1", date(2026, 7, 15))
+        response, text = self.review()
+        self.assertIn("1 finalized result will stay on the Student's report card", text)
+        self.assertIn("the roster of that assessment.", text)
+        self.assertEqual(self.confirm(response).status_code, 302)
+        card = assessment_reports.term_report_card(self.student, self.term1)
+        self.assertEqual([r.assessment for rows in card["subjects"].values() for r in rows],
+                         [assessment])
+        self.assertFalse(assessment.roster().filter(student=self.student).exists())
+
+    def test_drafts_holding_the_student_can_no_longer_be_completed(self):
+        self.make_student("Classmate")  # keeps the old Section's roster from being empty
+        register = self.attendance(date(2026, 7, 9), submit=False)
+        assessment = self.result("Draft test", date(2026, 7, 15), finalize=False)
+        self.assertNotIn("not enrolled", register.submission_problem())
+        response, text = self.review()
+        self.assertIn("1 draft attendance register can no longer be submitted", text)
+        self.assertIn("1 draft assessment can no longer be finalized", text)
+        self.assertEqual(self.confirm(response).status_code, 302)
+        self.assertIn("Students not enrolled in this Section", register.submission_problem())
+        self.assertTrue(assessment.ineligible_results().exists())
+        self.assertTrue(any("roster" in p for p in assessment.finalization_problems()),
+                        assessment.finalization_problems())
+
+    def test_attendance_taken_after_the_summary_is_shown_before_saving(self):
+        response, _ = self.review()
+        self.attendance(date(2026, 7, 9))
+        again = self.confirm(response)
+        self.assertTemplateUsed(again, "core/enrollment_confirm.html")
+        self.assertContains(again, "nothing has been saved")
+        self.assertContains(again, "1 attendance day will stop counting")
+        self.assertEqual(self.placements(), 1)
+        self.assertEqual(self.confirm(again).status_code, 302)
+        self.assertEqual(self.placements(), 2)
+
+    def test_counts_are_checked_again_after_the_guardian_access_review(self):
+        guardian = Guardian.objects.create(full_name="Meena Rao")
+        link = StudentGuardian.objects.create(
+            student=self.student, guardian=guardian, relationship_type="MOTHER")
+        guardian_accounts.create_guardian_account(
+            guardian=guardian, username="meena", note="known", actor=self.admin,
+            method=GuardianAccount.VerificationMethod.EXISTING_RECORDS)
+        grant = guardian_accounts.grant_student_access(student_guardian=link, actor=self.admin)
+        self.attendance(date(2026, 7, 9))
+        response, _ = self.review()
+        review_page = self.confirm(response)
+        self.assertTemplateUsed(review_page, "core/student_access_review.html")
+        posted = {**dict(review_page.context["hidden"]), "access_review": "1",
+                  f"decision_{grant.pk}": "RETAINED"}
+        self.attendance(date(2026, 7, 10))
+        again = self.client.post(self.url, posted)
+        self.assertTemplateUsed(again, "core/enrollment_confirm.html")
+        self.assertEqual(self.placements(), 1)
+        posted["affected"] = again.context["summary"]["affected"]["token"]
+        self.assertEqual(self.client.post(self.url, posted).status_code, 302)
+        self.assertEqual(self.placements(), 2)
+
+    def test_warning_shows_counts_but_no_marks(self):
+        self.result("Secret test", date(2026, 7, 15))
+        response, text = self.review()
+        self.assertNotIn("17", text)
+        self.assertNotIn("Secret test", text)

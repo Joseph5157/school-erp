@@ -6,7 +6,7 @@ from django.contrib.auth import get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import IntegrityError, transaction
-from django.db.models import Count, Exists, OuterRef, Prefetch, Q, Subquery
+from django.db.models import Count, Exists, Max, OuterRef, Prefetch, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.http import Http404, HttpResponse, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
@@ -4625,13 +4625,48 @@ def student_detail(request, pk):
     )
 
 
+def _records_after_placement(enrollment, start_date):
+    """What `enrollment` already holds on or after `start_date`, or None when nothing.
+
+    Ending the placement the day before `start_date` leaves these records behind:
+    submitted attendance stops counting (`reports.reportable_entries`), finalized results
+    stay on the Student's report card but the Student leaves the assessment's roster, and a
+    DRAFT register or assessment holding the Student can no longer be submitted or finalized.
+    Counts only, never marks. `token` lets the confirm step notice that they changed.
+    """
+    entries = AttendanceEntry.objects.filter(
+        academic_enrollment=enrollment, register__date__gte=start_date)
+    results = StudentResult.objects.filter(
+        academic_enrollment=enrollment, assessment__assessment_date__gte=start_date)
+    found = {}
+    latest = []
+    for name, records, date_field in (
+        ("attendance_days", reports.reportable_entries(entries), "register__date"),
+        ("results", results.filter(assessment__status=Assessment.Status.FINALIZED),
+         "assessment__assessment_date"),
+        ("draft_registers", entries.filter(register__status=AttendanceRegister.Status.DRAFT),
+         "register__date"),
+        ("draft_assessments", results.filter(assessment__status=Assessment.Status.DRAFT),
+         "assessment__assessment_date"),
+    ):
+        row = records.order_by().aggregate(count=Count("pk"), latest=Max(date_field))
+        found[name] = row["count"]
+        if row["latest"]:
+            latest.append(row["latest"])
+    if not latest:
+        return None
+    return {**found, "latest": max(latest),
+            "token": "-".join(str(count) for count in found.values())}
+
+
 def placement_change_summary(student, new):
     """What a placement change will do, for the summary shown before it is saved.
 
     ``new`` holds the validated academic_year, class_grade, section and start_date.
     It mirrors ``Student.enroll``: the current ACTIVE placement is closed on the
     day before the new start date. ``current`` and ``ends_on`` are None when the
-    Student has no active placement.
+    Student has no active placement. ``affected`` counts the records a back-dated
+    change leaves behind, None when there are none.
     """
     current = (
         student.enrollments.select_related("academic_year", "class_grade", "section__class_grade")
@@ -4639,7 +4674,10 @@ def placement_change_summary(student, new):
         .first()
     )
     ends_on = new["start_date"] - timedelta(days=1) if current is not None else None
-    return {"current": current, "new": new, "ends_on": ends_on}
+    affected = (
+        _records_after_placement(current, new["start_date"]) if current is not None else None
+    )
+    return {"current": current, "new": new, "ends_on": ends_on, "affected": affected}
 
 
 @administrator_required("core.add_academicenrollment")
@@ -4654,7 +4692,7 @@ def student_enroll(request, pk):
         if form.is_valid():
             # Changing a placement shows a summary first; the confirm post
             # carries the same values and is validated again here.
-            if has_placement and "confirm" not in request.POST and request.POST.get("access_review") != "1":
+            if has_placement:
                 try:
                     student.check_placement_change(
                         academic_year=form.cleaned_data["academic_year"],
@@ -4669,15 +4707,20 @@ def student_enroll(request, pk):
                         "core/enrollment_form.html",
                         {"form": form, "student": student, "has_placement": has_placement},
                     )
-                return render(
-                    request,
-                    "core/enrollment_confirm.html",
-                    {
-                        "student": student,
-                        "form": form,
-                        "summary": placement_change_summary(student, form.cleaned_data),
-                    },
+                summary = placement_change_summary(student, form.cleaned_data)
+                affected = summary["affected"]
+                confirmed = "confirm" in request.POST or request.POST.get("access_review") == "1"
+                # The administrator confirms the counts they saw; new ones are shown first.
+                changed = confirmed and request.POST.get("affected", "") != (
+                    affected["token"] if affected else ""
                 )
+                if changed or not confirmed:
+                    return render(
+                        request,
+                        "core/enrollment_confirm.html",
+                        {"student": student, "form": form, "summary": summary,
+                         "changed": changed},
+                    )
             grants = _grants_needing_review(request, student, ending_placement=True)
             if grants is not None:
                 return _access_review_page(
