@@ -4655,7 +4655,8 @@ def _records_after_placement(enrollment, start_date):
             latest.append(row["latest"])
     if not latest:
         return None
-    return {**found, "latest": max(latest),
+    # A placement cannot start in the future, so records of today can only be kept from tomorrow.
+    return {**found, "latest": max(latest), "latest_is_today": max(latest) >= business_today(),
             "token": "-".join(str(count) for count in found.values())}
 
 

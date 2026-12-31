@@ -345,11 +345,21 @@ class BackdatedChangeWarningTests(HistoryFixture, TestCase):
         after = reports.student_summary(self.student)["total"]
         self.assertEqual((before, after), (3, 1))
 
+    def test_same_day_records_do_not_suggest_a_date_the_form_refuses(self):
+        self.attendance(date(2026, 7, 9))
+        with mock.patch("core.views.business_today", new=lambda: date(2026, 7, 9)):
+            _, text = self.review()
+        self.assertIn("make the change tomorrow", text)
+        self.assertNotIn("A start date after that", text)
+        with mock.patch("core.views.business_today", new=lambda: date(2026, 7, 10)):
+            _, text = self.review()
+        self.assertIn("dated 9 Jul 2026. A start date after that", text)
+
     def test_finalized_result_stays_on_the_report_card(self):
         assessment = self.result("Unit Test 1", date(2026, 7, 15))
         response, text = self.review()
         self.assertIn("1 finalized result will stay on the Student's report card", text)
-        self.assertIn("the roster of that assessment.", text)
+        self.assertIn("the roster of that assessment. Correct any mistake first", text)
         self.assertEqual(self.confirm(response).status_code, 302)
         card = assessment_reports.term_report_card(self.student, self.term1)
         self.assertEqual([r.assessment for rows in card["subjects"].values() for r in rows],
@@ -375,7 +385,7 @@ class BackdatedChangeWarningTests(HistoryFixture, TestCase):
         self.attendance(date(2026, 7, 9))
         again = self.confirm(response)
         self.assertTemplateUsed(again, "core/enrollment_confirm.html")
-        self.assertContains(again, "nothing has been saved")
+        self.assertContains(again, "Nothing has been saved yet")
         self.assertContains(again, "1 attendance day will stop counting")
         self.assertEqual(self.placements(), 1)
         self.assertEqual(self.confirm(again).status_code, 302)
@@ -399,7 +409,12 @@ class BackdatedChangeWarningTests(HistoryFixture, TestCase):
         again = self.client.post(self.url, posted)
         self.assertTemplateUsed(again, "core/enrollment_confirm.html")
         self.assertEqual(self.placements(), 1)
-        posted["affected"] = again.context["summary"]["affected"]["token"]
+        # The page shown again leads back through the review, as its own form posts it.
+        review_page = self.confirm(again)
+        self.assertTemplateUsed(review_page, "core/student_access_review.html")
+        self.assertEqual(self.placements(), 1)
+        posted = {**dict(review_page.context["hidden"]), "access_review": "1",
+                  f"decision_{grant.pk}": "RETAINED"}
         self.assertEqual(self.client.post(self.url, posted).status_code, 302)
         self.assertEqual(self.placements(), 2)
 
