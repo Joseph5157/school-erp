@@ -112,7 +112,7 @@ class DraftDetailTests(DetailFixture, TestCase):
 
     def test_roster_counts_and_unmarked_is_not_absent(self):
         content = self.client.get(self.url).content.decode()
-        self.assertIn("Students enrolled in this Section on", content)
+        self.assertIn("Students on the attendance list for this Section on", content)
         self.assertRegex(content, r"Section on [^:]+: 2\.\s+Marked: 1\.")
         self.assertIn("<strong>not</strong> treated as absent", content)
         self.assertIn("1 unmarked", content)
@@ -159,7 +159,7 @@ class DraftDetailTests(DetailFixture, TestCase):
     def test_empty_roster_shows_neutral_message_and_no_form(self):
         empty = self.register(section=self.six_b, on_date=date(2026, 7, 7))
         response = self.client.get(self.detail_url(empty))
-        self.assertContains(response, "No Students are enrolled in this Section on this date.")
+        self.assertContains(response, "No Students are on the attendance list for this Section on this date.")
         self.assertContains(response, "Marked: 0.")
         self.assertNotContains(response, 'id="attendance-capture"')
         self.assertNotContains(response, 'name="action"')

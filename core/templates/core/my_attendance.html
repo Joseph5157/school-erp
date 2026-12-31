@@ -44,7 +44,7 @@
         {% include "core/_attendance_capture_table.html" with can_submit=True autosave_url=autosave_url %}
     </form>
     {% else %}
-    {% include "partials/_empty.html" with text="No Students are enrolled in this Section today." %}
+    {% include "partials/_empty.html" with text="No Students are on the attendance list for this Section today." %}
     {% endif %}
 {% endif %}
 </div>

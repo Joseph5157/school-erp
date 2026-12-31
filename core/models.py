@@ -1078,6 +1078,36 @@ class AcademicEnrollmentQuerySet(models.QuerySet):
             models.Q(end_date__isnull=True) | models.Q(end_date__gte=on_date)
         )
 
+    def on_attendance_list(self, on_date, register):
+        """Leave out Students who were INACTIVE for the whole of `on_date` (ADR 0031).
+
+        Read from the dated status history, never the current status, so the day of a
+        deactivation and the day of a reactivation both keep the Student on the list.
+        A Student who already has an entry in `register` stays, so a register that holds
+        one can still be submitted. `inactive_periods` is the same rule for date ranges.
+        Both arguments may be OuterRefs.
+        """
+        changes = StudentStatusChange.objects.filter(student=models.OuterRef("student"))
+        status_before = (
+            changes.filter(created_at__date__lt=on_date)
+            .order_by("-created_at", "-pk").values("new_status")[:1]
+        )
+        inactive_all_day = (
+            models.Q(_status_before=Student.Status.INACTIVE)
+            & ~models.Exists(changes.filter(created_at__date=on_date))
+        ) | models.Q(
+            # Deactivated before the status history existed.
+            models.Exists(Student.objects.filter(
+                pk=models.OuterRef("student"), status=Student.Status.INACTIVE,
+                status_changed_at__date__lt=on_date, status_changes__isnull=True,
+            ))
+        )
+        has_entry = models.Exists(AttendanceEntry.objects.filter(
+            academic_enrollment=models.OuterRef("pk"), register=register))
+        return self.alias(
+            _status_before=Coalesce(models.Subquery(status_before), models.Value(""))
+        ).filter(has_entry | ~inactive_all_day)
+
 
 class AcademicEnrollment(models.Model):
     """A Student's academic placement for a specific Academic Year.
@@ -1257,6 +1287,30 @@ class StudentStatusChange(models.Model):
 
     class Meta:
         ordering = ["-created_at", "-pk"]
+
+
+def inactive_periods(status, status_changed_at, changes):
+    """[(first, last)]: the whole days a Student was INACTIVE; `last` None means still inactive.
+
+    `changes` is their (new_status, created_at) history, oldest first. The same rule as
+    `AcademicEnrollmentQuerySet.on_attendance_list`: the days of the changes are not included.
+    """
+    if not changes and status_changed_at is not None:
+        # Changed before the status history existed.
+        changes = [(status, status_changed_at)]
+    one_day = datetime.timedelta(days=1)
+    periods, first = [], None
+    for new_status, created_at in changes:
+        on_date = timezone.localdate(created_at)
+        if new_status == Student.Status.INACTIVE:
+            first = on_date + one_day
+        elif first is not None:
+            if first < on_date:
+                periods.append((first, on_date - one_day))
+            first = None
+    if first is not None:
+        periods.append((first, None))
+    return periods
 
 
 class RecordCorrection(models.Model):
@@ -1568,10 +1622,12 @@ class AttendanceRegister(models.Model):
         Enrollments in the register's Academic Year, Class/Grade and Section
         whose effective range contains the register date (ADR 0006). A later
         transfer never removes a Student from an earlier date's roster, and a
-        Student who joins later is not on it.
+        Student who joins later is not on it. A Student INACTIVE for the whole
+        day is not on it either, unless already marked here (ADR 0031).
         """
         return (
             AcademicEnrollment.objects.effective_on(self.date)
+            .on_attendance_list(self.date, self.pk)
             .filter(
                 academic_year_id=self.academic_year_id,
                 class_grade_id=self.class_grade_id,
@@ -1614,7 +1670,7 @@ class AttendanceRegister(models.Model):
             return "This date is not an instructional day in the school calendar."
         if not self.eligible_enrollments().exists():
             return (
-                "No Students are enrolled in this Section on this date; "
+                "No Students are on the attendance list for this Section on this date; "
                 "there is no attendance to submit."
             )
         if self.ineligible_entries().exists():

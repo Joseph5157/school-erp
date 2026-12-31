@@ -7,6 +7,7 @@
     <p class="fw-semibold mb-2">This change has the following consequences:</p>
     <ul class="mb-0">
         <li>The student leaves active student lists.</li>
+        {% if placement %}<li>The student stays on today's attendance list and is off it from tomorrow. Attendance already taken is kept.</li>{% endif %}
         <li>The current placement, {{ placement|default:"none" }}, remains in the enrollment history.</li>
         {% if grants %}<li>{{ grants|length }} guardian{{ grants|length|pluralize }} with portal access will require a retain or revoke decision on the next step.</li>{% endif %}
         <li>The change and its reason are recorded in the student's status history.</li>

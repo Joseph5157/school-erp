@@ -35,11 +35,11 @@
 <section class="erp-panel p-3 p-md-4 mb-4" aria-labelledby="register-roster-heading">
 <h2 class="h5" id="register-roster-heading">Roster</h2>
 <p class="text-muted mb-0">
-    Students enrolled in this Section on {{ register.date }}: {{ capture_form.enrollments|length }}.
+    Students on the attendance list for this Section on {{ register.date }}: {{ capture_form.enrollments|length }}.
     Marked: {{ marked_count }}. Unmarked Students are <strong>not</strong> treated as absent.
 </p>
 {% if not capture_form.enrollments %}
-{% include "partials/_empty.html" with text="No Students are enrolled in this Section on this date." only %}
+{% include "partials/_empty.html" with text="No Students are on the attendance list for this Section on this date." only %}
 {% elif not perms.core.add_attendanceentry %}
 <p class="text-muted mt-3 mb-0">You do not have permission to capture attendance.</p>
 {% endif %}

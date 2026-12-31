@@ -288,7 +288,9 @@ Acceptance criteria:
 - An authorized administrator can open one daily register for a Section/date.
 - The date must be in the relevant Academic Year and be instructional according
   to the minimal calendar. Future attendance cannot be recorded or submitted.
-- The roster contains only enrollments effective for that date in the Section.
+- The roster contains only enrollments effective for that date in the Section,
+  without Students who were INACTIVE all that day, unless already marked in
+  that register (ADR 0031).
 - The only statuses are PRESENT and ABSENT; an ABSENT entry may include an
   optional note.
 - A register is DRAFT until submission. Submission requires exactly one entry

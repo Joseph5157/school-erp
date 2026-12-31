@@ -11,7 +11,7 @@ or a submitted register without the student's entry).
 The run is counted backwards from the *anchor*, the latest eligible day on or before today.
 Today alone gets a grace: if today is UNKNOWN (not taken yet), the anchor moves to the previous
 eligible day. Non-instructional days are skipped. ABSENT adds a day; PRESENT, UNKNOWN, a day
-with no enrollment, the year start and the teacher's scope start stop the count. At most
+with no enrollment, a day the student was INACTIVE throughout (ADR 0031), the year start and the teacher's scope start stop the count. At most
 `lookback` days are counted; past that boundary the next earlier day, found from the calendar,
 enrollments and scope alone, decides whether "30+" is shown.
 
@@ -34,6 +34,7 @@ from core.models import (
     AttendanceStatus,
     SectionClassTeacher,
     Student,
+    inactive_periods,
 )
 
 DEFAULT_THRESHOLD = 3  # OD-2, the same as dashboard.ABSENTEE_THRESHOLD_DAYS
@@ -45,6 +46,7 @@ class StopReason(models.TextChoices):
     PRESENT = "PRESENT", "Present"
     UNKNOWN = "UNKNOWN", "Attendance not taken"
     ENROLLMENT_GAP = "ENROLLMENT_GAP", "Not enrolled"
+    INACTIVE = "INACTIVE", "Student inactive"
     YEAR_START = "YEAR_START", "Start of the academic year"
     LOOKBACK_LIMIT = "LOOKBACK_LIMIT", "Lookback limit"
     SCOPE_START = "SCOPE_START", "Start of the class teacher's assignment"
@@ -115,6 +117,7 @@ def absence_runs(enrollments, today, *, threshold, lookback=LOOKBACK_DAYS, scope
         .filter(Q(end_date__isnull=True) | Q(end_date__gte=window_start))
         .annotate(in_scope=Exists(enrollments.filter(pk=OuterRef("pk"))))
         .select_related("student", "class_grade", "section")
+        .prefetch_related("student__status_changes")
     ):
         chains[(enrollment.student_id, enrollment.academic_year_id)].append(enrollment)
         if enrollment.in_scope:
@@ -138,15 +141,19 @@ def absence_runs(enrollments, today, *, threshold, lookback=LOOKBACK_DAYS, scope
     results = []
     for student_id, enrollment in scoped.items():
         chain = chains[(student_id, enrollment.academic_year_id)]
+        student = enrollment.student
+        history = [(change.new_status, change.created_at)
+                   for change in reversed(student.status_changes.all())]
         run = _count_run(
             chain, calendars[enrollment.academic_year_id], statuses, today,
             lookback=lookback, scope_from=scope_start.get(enrollment.pk),
+            inactive=inactive_periods(student.status, student.status_changed_at, history),
         )
         if run["days"] < threshold:
             continue
         run.update(
             student_id=student_id,
-            name=enrollment.student.full_name,
+            name=student.full_name,
             class_name=enrollment.class_grade.name,
             section_name=enrollment.section.name,
         )
@@ -155,7 +162,7 @@ def absence_runs(enrollments, today, *, threshold, lookback=LOOKBACK_DAYS, scope
     return results
 
 
-def _count_run(chain, calendar, statuses, today, *, lookback, scope_from):
+def _count_run(chain, calendar, statuses, today, *, lookback, scope_from, inactive):
     """Count one student's current run within one academic year (spec 5.1)."""
 
     def enrollment_on(on_date):
@@ -165,6 +172,10 @@ def _count_run(chain, calendar, statuses, today, *, lookback, scope_from):
             ):
                 return enrollment
         return None
+
+    def is_inactive(on_date):
+        return any(first <= on_date and (last is None or on_date <= last)
+                   for first, last in inactive)
 
     days, first_date, last_date, as_of, unknown_date = 0, None, None, None, None
     stopped_by = None
@@ -179,6 +190,8 @@ def _count_run(chain, calendar, statuses, today, *, lookback, scope_from):
         enrollment = enrollment_on(day)
         if enrollment is None:
             stopped_by = StopReason.ENROLLMENT_GAP
+        elif (enrollment.pk, day) not in statuses and is_inactive(day):
+            stopped_by = StopReason.INACTIVE
         elif scope_from is not None and day < scope_from:
             stopped_by = StopReason.SCOPE_START
         elif days == lookback:

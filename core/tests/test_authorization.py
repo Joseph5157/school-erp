@@ -2424,7 +2424,7 @@ class AttendanceCaptureUiTests(AuthorizationClientsMixin, TestCase):
             reverse("core:attendance-register-detail", args=[register.pk])
         )
 
-        self.assertContains(response, "No Students are enrolled in this Section on this date.")
+        self.assertContains(response, "No Students are on the attendance list for this Section on this date.")
 
     def test_non_admin_cannot_view_or_capture(self):
         self.assertEqual(self.non_admin.get(self.detail_url).status_code, 403)

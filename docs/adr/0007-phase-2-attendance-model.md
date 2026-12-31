@@ -60,6 +60,10 @@ Later change: ADR 0012 (Phase 5) lets the class teacher take and submit the
 business date's register for their Section. Corrections of submitted
 attendance remain administrator-only.
 
+Later change: ADR 0031 leaves a Student out of the roster on days they were
+INACTIVE all day, unless the register already has an entry for them, so
+submission does not need one.
+
 ## Related requirements/domain decisions
 
 - `docs/PHASE_2_RECONCILIATION_PLAN.md`

@@ -421,10 +421,11 @@ class QueryCountTests(RunFixture, TestCase):
     """A fixed number of queries whatever the number of candidates (spec 5.3).
 
     The year bounds, the two calendar queries, the candidates' enrollments (the candidate
-    count runs inside it as a subquery) and their entries.
+    count runs inside it as a subquery), their students' status history (ADR 0031) and their
+    entries.
     """
 
-    EXPECTED_QUERIES = 5
+    EXPECTED_QUERIES = 6
 
     def build(self, count):
         enrollments = [self.make_student(f"Student {i:02d}")[1] for i in range(count)]
