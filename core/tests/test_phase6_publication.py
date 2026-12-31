@@ -253,6 +253,27 @@ class PreviewBatchTests(PublicationFixture, TestCase):
         self.assertEqual(rows[student]["placement"], self.term1.enrollment_for(student))
         self.assertNotIn(student, {row["student"] for row in self.plan()["rows"]})
 
+    def test_student_who_left_during_the_term_is_still_listed(self):
+        student, enrollment = self.make_student("Leaver")
+        test = self.make_assessment(name="Before leaving", on=date(2026, 7, 20))
+        self.mark(test, enrollment, "8")
+        self.force_finalize(test)
+        type(enrollment).objects.filter(pk=enrollment.pk).update(
+            end_date=date(2026, 8, 15), status="COMPLETED")
+        row = next(row for row in self.plan()["rows"] if row["student"] == student)
+        self.assertEqual((row["placement"], row["action"]), (enrollment, publication.PUBLISH))
+        self.assertEqual([e["score"] for e in row["content"]["entries"]], [Decimal("8")])
+        self.assertNotIn(student, {row["student"] for row in publication.plan_publication(
+            self.term2, self.six_a)["rows"]})
+
+    def test_empty_section_has_nothing_to_confirm(self):
+        empty = type(self.six_a).objects.create(class_grade=self.grade6, name="C")
+        plan = publication.plan_publication(self.term1, empty)
+        self.assertEqual((plan["rows"], plan["selected"]), ([], []))
+        with self.assertRaisesMessage(ValidationError, "Nothing is selected"):
+            publication.confirm_publication(term=self.term1, section=empty, include=(),
+                                            token=plan["token"], actor=self.admin)
+
 
 class StalenessTests(PublicationFixture, TestCase):
     def setUp(self):
