@@ -312,7 +312,9 @@ stored values only; any change to the serialization requires a new scheme.
 - **skipped: already published** — current PUBLISHED version has the same
   fingerprint (makes confirmation idempotent);
 - **skipped: nothing to publish** — no finalized results and no remark;
-- **skipped: ambiguous** — no single Term placement.
+- **skipped: ambiguous** — no single Term placement. *(Removed 2026-12-31, PR #331: the
+  preview lists only Students placed in the Section for the Term, so a Student without a
+  placement has no row and still cannot be published.)*
 
 The preview token is a hash of the selected Student ids and their planned
 fingerprints. Confirmation recomputes the plan inside a transaction under row

@@ -33,8 +33,7 @@
                     {% elif row.action == "republish" %}{% include "partials/_status_badge.html" with label="Will republish" tone="info" only %}{% if row.current %} <span class="ms-1">(replaces version {{ row.current.version }}, {{ row.current.get_status_display }})</span>{% endif %}
                     {% elif row.action == "incomplete" %}{% include "partials/_status_badge.html" with label="Incomplete" tone="pending" only %}
                     {% elif row.action == "already" %}{% include "partials/_status_badge.html" with label="Skipped" tone="neutral" only %} <span class="text-muted ms-1">Already published (version {{ row.current.version }})</span>
-                    {% elif row.action == "nothing" %}{% include "partials/_status_badge.html" with label="Skipped" tone="neutral" only %} <span class="text-muted ms-1">Nothing to publish</span>
-                    {% else %}{% include "partials/_status_badge.html" with label="Skipped" tone="neutral" only %} <span class="text-muted ms-1">No single Term placement</span>{% endif %}
+                    {% else %}{% include "partials/_status_badge.html" with label="Skipped" tone="neutral" only %} <span class="text-muted ms-1">Nothing to publish</span>{% endif %}
                 </span>
             </div>
             {% if row.action == "incomplete" %}
