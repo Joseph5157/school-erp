@@ -18,6 +18,7 @@ None when there is nothing reportable.
 import calendar
 import datetime
 from collections import defaultdict
+from itertools import groupby
 
 from django.db.models import Count, Exists, F, OuterRef, Q
 
@@ -30,6 +31,7 @@ from core.models import (
     SchoolCalendarDay,
     Section,
     business_today,
+    inactive_periods,
 )
 
 
@@ -170,13 +172,45 @@ def _dates(start, end):
         day += datetime.timedelta(days=1)
 
 
+def _attending_spans(enrollments):
+    """[(section_id, first, last or None)] of `enrollments`, without the inactive periods.
+
+    One query: the status history is joined on, one row per change (one row when none).
+    """
+    one_day = datetime.timedelta(days=1)
+    rows = enrollments.order_by("pk", "student__status_changes__created_at",
+                                "student__status_changes__pk").values_list(
+        "pk", "section_id", "start_date", "end_date", "student__status",
+        "student__status_changed_at", "student__status_changes__new_status",
+        "student__status_changes__created_at",
+    )
+    spans = []
+    for (_pk, section_id, first, last, status, changed_at), group in groupby(
+        rows, key=lambda row: row[:6]
+    ):
+        changes = [row[6:] for row in group if row[6] is not None]
+        for off_first, off_last in inactive_periods(status, changed_at, changes):
+            if last is not None and off_first > last:
+                break
+            if first < off_first:
+                spans.append((section_id, first, off_first - one_day))
+            if off_last is None:
+                first = None
+                break
+            first = max(first, off_last + one_day)
+        if first is not None and (last is None or first <= last):
+            spans.append((section_id, first, last))
+    return spans
+
+
 def expected_registers(start, end, section=None):
     """Instructional (date, Section) pairs on which attendance is expected.
 
     Expected = an instructional date in an Academic Year, not in the future,
     on which the Section has at least one enrollment of that year effective.
     Sections with nobody enrolled that day are not expected (their register
-    could not be submitted). Returns a set of (date, section_id, year_id).
+    could not be submitted). A Student does not count on days they were INACTIVE
+    all day (ADR 0031). Returns a set of (date, section_id, year_id).
     """
     end = min(end, business_today())
     if start > end:
@@ -189,7 +223,7 @@ def expected_registers(start, end, section=None):
         ).filter(Q(end_date__isnull=True) | Q(end_date__gte=start))
         if section is not None:
             enrollments = enrollments.filter(section=section)
-        spans = list(enrollments.values_list("section_id", "start_date", "end_date"))
+        spans = _attending_spans(enrollments)
         if not spans:
             continue
         for on_date in _dates(max(start, year.start_date), min(end, year.end_date)):

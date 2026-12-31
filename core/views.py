@@ -4878,7 +4878,9 @@ def _add_roster_counts(registers):
         class_grade_id=OuterRef("class_grade_id"),
         section_id=OuterRef("section_id"),
         start_date__lte=OuterRef("date"),
-    ).filter(Q(end_date__isnull=True) | Q(end_date__gte=OuterRef("date")))
+    ).filter(Q(end_date__isnull=True) | Q(end_date__gte=OuterRef("date"))).on_attendance_list(
+        OuterRef(OuterRef("date")), OuterRef(OuterRef("pk"))
+    )
     marked = AttendanceEntry.objects.filter(
         register_id=OuterRef("pk"),
         academic_enrollment__academic_year_id=OuterRef("academic_year_id"),
