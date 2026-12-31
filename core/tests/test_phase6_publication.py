@@ -2,6 +2,7 @@
 
 from datetime import date
 from decimal import Decimal
+from unittest import mock
 
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, connection, transaction
@@ -174,6 +175,83 @@ class PreviewAndConfirmTests(PublicationFixture, TestCase):
         with self.assertRaises(ValidationError):
             publication.confirm_publication(term=self.term1, section=self.six_a, include=(),
                                             token=self.plan()["token"], actor=self.rao)
+
+
+class PreviewBatchTests(PublicationFixture, TestCase):
+    """The preview reads a whole Section at once, whatever its size."""
+
+    def add_students(self, count):
+        """`count` more Students, each with one finalized result and a remark."""
+        test = self.make_assessment(name=f"Extra {count}", on=date(2026, 7, 20))
+        for number in range(count):
+            student, enrollment = self.make_student(f"Extra {count}-{number}")
+            self.mark(test, enrollment, str(number + 1))
+            TermRemark.objects.create(term=self.term1, student=student,
+                                      remark=f"Remark {number}", written_by=self.rao)
+        self.force_finalize(test)
+
+    def preview_queries(self):
+        with CaptureQueriesContext(connection) as queries:
+            plan = self.plan()
+        return len(queries), {row["action"] for row in plan["rows"]}
+
+    def assert_same_queries_when_section_grows(self, action, publish=None):
+        if publish:
+            publish()
+        small, actions = self.preview_queries()
+        self.assertEqual(actions, {action})
+        self.add_students(6)
+        if publish:
+            publish()
+        large, actions = self.preview_queries()
+        self.assertEqual(actions, {action})
+        self.assertEqual(large, small)
+
+    def test_unpublished_section(self):
+        self.assert_same_queries_when_section_grows(publication.PUBLISH)
+
+    def test_section_with_draft_work(self):
+        self.make_assessment(name="Draft", on=date(2026, 8, 1))
+        self.assert_same_queries_when_section_grows(publication.INCOMPLETE)
+
+    def test_published_section(self):
+        self.assert_same_queries_when_section_grows(publication.SKIP_ALREADY, self.publish)
+
+    def test_section_published_with_scheme_1(self):
+        def publish():
+            with mock.patch.object(publication, "FINGERPRINT_SCHEME", 1):
+                self.publish()
+        self.assert_same_queries_when_section_grows(publication.SKIP_ALREADY, publish)
+
+    def test_each_student_gets_only_their_own_content(self):
+        self.add_students(3)
+        blank, _ = self.make_student("No Work")
+        rows = {row["student"].full_name: row for row in self.plan()["rows"]}
+        for number in range(3):
+            content = rows[f"Extra 3-{number}"]["content"]
+            self.assertEqual([e["score"] for e in content["entries"]], [Decimal(number + 1)])
+            self.assertEqual(content["remark"]["text"], f"Remark {number}")
+        self.assertIsNone(rows["Bina Other"]["content"]["remark"])
+        self.assertEqual(rows["No Work"]["action"], publication.SKIP_NOTHING)
+        self.assertEqual(rows["No Work"]["content"], publication.release_content(blank, self.term1))
+
+    def test_results_from_before_a_section_change_are_kept(self):
+        student, first = self.make_student("Mover")
+        before = self.make_assessment(name="Before", on=date(2026, 7, 20))
+        self.mark(before, first, "7")
+        self.force_finalize(before)
+        second = student.enroll(academic_year=self.year, class_grade=self.grade6,
+                                section=self.six_b, start_date=date(2026, 8, 1))
+        after = self.make_assessment(name="After", section=self.six_b, on=date(2026, 8, 10))
+        self.mark(after, second, "9")
+        self.force_finalize(after)
+        rows = {row["student"]: row
+                for row in publication.plan_publication(self.term1, self.six_b)["rows"]}
+        self.assertEqual([e["assessment_label"] for e in rows[student]["content"]["entries"]],
+                         ["Before", "After"])
+        self.assertEqual(rows[student]["placement"], second)
+        self.assertEqual(rows[student]["placement"], self.term1.enrollment_for(student))
+        self.assertNotIn(student, {row["student"] for row in self.plan()["rows"]})
 
 
 class StalenessTests(PublicationFixture, TestCase):

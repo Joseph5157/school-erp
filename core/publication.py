@@ -24,6 +24,7 @@ import json
 
 from django.core.exceptions import ValidationError
 from django.db import transaction
+from django.db.models import F
 from django.utils import timezone
 
 from accounts.models import SecurityEvent
@@ -107,25 +108,45 @@ def _as_released(entries, scheme, stored_labels):
     ]
 
 
-def _fingerprint_as_released(current, content):
+def _stored_labels(publications):
+    """{publication id: {result id: stored Subject label}} for the scheme 1 versions."""
+    old = [p.pk for p in publications if p.fingerprint_scheme < 2]
+    labels = {}
+    if old:
+        for publication_id, result_id, label in TermPublicationEntry.objects.filter(
+            publication__in=old
+        ).values_list("publication_id", "result_id", "subject_label"):
+            labels.setdefault(publication_id, {})[result_id] = label
+    return labels
+
+
+def _fingerprint_as_released(current, content, stored_labels):
     """The preview `content` hashed the way the `current` version was hashed."""
-    stored = (
-        dict(current.entries.values_list("result_id", "subject_label"))
-        if current.fingerprint_scheme < 2 else {}
-    )
-    entries = _as_released(content["entries"], current.fingerprint_scheme, stored)
+    entries = _as_released(content["entries"], current.fingerprint_scheme, stored_labels)
     return fingerprint(entries, content["remark"], current.fingerprint_scheme)
 
 
 def release_content(student, term):
+    return release_contents([student], term)[student.pk]
+
+
+def release_contents(students, term):
+    """{student id: what a guardian report card would show now}, in two queries.
+
+    Results are found through the Student, not one enrollment, so work done before
+    a mid-Term Section change is included.
+    """
     results = (
         _results_queryset()
         .filter(
-            academic_enrollment__student=student,
+            academic_enrollment__student__in=students,
             assessment__term=term,
             assessment__status=Assessment.Status.FINALIZED,
         )
-        .annotate(subject_order=Assessment.subject_display_expression("assessment__"))
+        .annotate(
+            subject_order=Assessment.subject_display_expression("assessment__"),
+            student_id=F("academic_enrollment__student_id"),
+        )
         # The school's configured curriculum order comes first (U4-3A); it is frozen into
         # TermPublicationEntry.display_order below. The rest is a deterministic tie-break.
         .order_by(
@@ -136,11 +157,19 @@ def release_content(student, term):
             "pk",
         )
     )
-    entries = [entry_values(result) for result in results]
-    remark = TermRemark.objects.filter(term=term, student=student).first()
-    remark = None if remark is None else {"id": remark.pk, "text": remark.remark}
-    return {"entries": entries, "remark": remark,
-            "fingerprint": fingerprint(entries, remark)}
+    entries = {student.pk: [] for student in students}
+    for result in results:
+        entries[result.student_id].append(entry_values(result))
+    # One per Student per Term (termremark_one_per_student_per_term).
+    remarks = {
+        remark.student_id: {"id": remark.pk, "text": remark.remark}
+        for remark in TermRemark.objects.filter(term=term, student__in=students)
+    }
+    return {
+        pk: {"entries": rows, "remark": remarks.get(pk),
+             "fingerprint": fingerprint(rows, remarks.get(pk))}
+        for pk, rows in entries.items()
+    }
 
 
 def live_fingerprint(publication):
@@ -233,7 +262,7 @@ def guardian_visible_many(publications):
 # --- preview -----------------------------------------------------------------
 
 PUBLISH, REPUBLISH, INCOMPLETE = "publish", "republish", "incomplete"
-SKIP_ALREADY, SKIP_NOTHING, SKIP_AMBIGUOUS = "already", "nothing", "ambiguous"
+SKIP_ALREADY, SKIP_NOTHING = "already", "nothing"
 
 
 def _pending_assessments(term, students):
@@ -266,7 +295,8 @@ def _pending_assessments(term, students):
 def plan_publication(term, section, include=()):
     """The preview for one Term and Section. Writes nothing."""
     include = {int(pk) for pk in include}
-    students = term.section_rosters([section])[section.pk]
+    placements = term.section_placements([section])[section.pk]
+    students = [placement.student for placement in placements]
     pending = _pending_assessments(term, students)
     currents = {
         p.student_id: p
@@ -274,20 +304,21 @@ def plan_publication(term, section, include=()):
             term=term, student__in=students, status__in=TermPublication.CURRENT_STATUSES
         )
     }
+    contents = release_contents(students, term)
+    stored_labels = _stored_labels(currents.values())
     rows = []
-    for student in students:
-        placement = term.enrollment_for(student)
-        content = release_content(student, term)
+    for placement in placements:
+        student = placement.student
+        content = contents[student.pk]
         current = currents.get(student.pk)
         missing = pending.get(student.pk, [])
         row = {"student": student, "placement": placement, "content": content,
                "current": current, "pending": missing, "selected": False}
-        if placement is None:
-            row["action"] = SKIP_AMBIGUOUS
-        elif not content["entries"] and content["remark"] is None:
+        if not content["entries"] and content["remark"] is None:
             row["action"] = SKIP_NOTHING
         elif (current is not None and current.status == TermPublication.Status.PUBLISHED
-              and current.fingerprint == _fingerprint_as_released(current, content)
+              and current.fingerprint == _fingerprint_as_released(
+                  current, content, stored_labels.get(current.pk, {}))
               and current.is_partial == bool(missing)):
             row["action"] = SKIP_ALREADY
         elif missing:

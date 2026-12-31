@@ -2052,8 +2052,18 @@ class AcademicTerm(models.Model):
     def section_rosters(self, sections):
         """`section_roster` for several Sections at once, in one query.
 
-        Returns {section_id: [Student, ...]} using exactly the placement rule
-        of `enrollment_for`, ordered by Student name.
+        Returns {section_id: [Student, ...]}, ordered by Student name.
+        """
+        return {
+            section_id: [placement.student for placement in placements]
+            for section_id, placements in self.section_placements(sections).items()
+        }
+
+    def section_placements(self, sections):
+        """The enrollments that place Students in `sections` this Term, in one query.
+
+        Returns {section_id: [AcademicEnrollment, ...]} with `student` loaded, using
+        exactly the placement rule of `enrollment_for`, ordered by Student name.
         """
         section_ids = {section.pk for section in sections}
         candidate_ids = (
@@ -2076,7 +2086,7 @@ class AcademicTerm(models.Model):
         ):
             by_student.setdefault(enrollment.student_id, []).append(enrollment)
         end, start = _as_date(self.end_date), _as_date(self.start_date)
-        rosters = {section_id: [] for section_id in section_ids}
+        placed = {section_id: [] for section_id in section_ids}
         for enrollments in by_student.values():
             placement = next((e for e in enrollments if e.is_effective_on(end)), None)
             if placement is None:
@@ -2088,9 +2098,9 @@ class AcademicTerm(models.Model):
                     ),
                     None,
                 )
-            if placement is not None and placement.section_id in rosters:
-                rosters[placement.section_id].append(placement.student)
-        return rosters
+            if placement is not None and placement.section_id in placed:
+                placed[placement.section_id].append(placement)
+        return placed
 
     def __str__(self):
         return f"{self.academic_year} - {self.name}"
